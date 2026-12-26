@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -364,3 +366,43 @@ G
         np.testing.assert_array_equal(s.get("z"), [10.0, 20.0, 30.0])
         assert "idx" not in s.env.symtab
         assert "scratch" not in s.env.symtab
+
+    @pytest.mark.parametrize(
+        "inputs",
+        [
+            ["exit()"],
+            ["quit()"],
+            ["import sys", "sys.exit(0)"],
+            [EOFError()],
+        ],
+    )
+    def test_py_console_tty_prints_exitmsg_once(self, inputs: list) -> None:
+        """Exiting )py on a TTY prints 'Returning to APL.' exactly once (incl. Python 3.13+)."""
+        import code
+
+        orig_interact = code.InteractiveConsole.interact
+
+        def py313_style_interact(self, banner=None, exitmsg=None):
+            # Emulate Python 3.13+'s try/finally around exitmsg so this regression
+            # test catches double-printing even when run on Python < 3.13.
+            try:
+                return orig_interact(self, banner=banner, exitmsg="")
+            finally:
+                if exitmsg is None:
+                    self.write(f"now exiting {self.__class__.__name__}...\n")
+                elif exitmsg != "":
+                    self.write(f"{exitmsg}\n")
+
+        out = io.StringIO()
+        err = io.StringIO()
+        s = Session(io=0, stdout=out, stderr=err)
+
+        with (
+            patch.object(sys.stdin, "isatty", return_value=True),
+            patch("builtins.input", side_effect=inputs),
+            patch.object(code.InteractiveConsole, "interact", py313_style_interact),
+        ):
+            s.execute_line(")py")
+
+        combined = out.getvalue() + err.getvalue()
+        assert combined.count("Returning to APL.") == 1

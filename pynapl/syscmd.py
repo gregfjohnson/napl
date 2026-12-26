@@ -628,16 +628,18 @@ def run_py_console(session: Session) -> None:
         except ImportError:
             readline_mod = None
     try:
-        console.interact(banner=banner, exitmsg=exitmsg)
+        # Pass exitmsg="" so Python 3.13+'s try/finally in InteractiveConsole.interact
+        # does not emit exitmsg before EOFError propagates; emit it once below.
+        console.interact(banner=banner, exitmsg="")
     except EOFError:
-        if is_tty and exitmsg:
-            session.env.stdout.write("\n" + exitmsg + "\n")
-            session.env.stdout.flush()
+        pass
     finally:
         if readline_mod is not None:
             readline_mod.set_completer(prev_completer)
         session._py_console_depth -= 1
         proxy_stack.pop()
+    if is_tty and exitmsg:
+        console.write(exitmsg + "\n")
 
 
 # ---------------------------------------------------------------------------
