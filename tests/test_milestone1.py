@@ -85,13 +85,14 @@ class TestAplValue:
         out[0] = -42.0
         assert v.arr[0] == 1.0
 
-    def test_rejects_mixed_object_and_complex(self) -> None:
-        with pytest.raises(AplDomainError):
-            AplValue.from_python(1 + 2j)
-        with pytest.raises(AplDomainError):
-            AplValue.from_python(np.array([1 + 2j]))
+    def test_rejects_mixed_object_arrays(self) -> None:
         with pytest.raises(AplDomainError):
             AplValue.from_python(np.array([1, "a"], dtype=object))
+        # Complex values auto-promote to complex128 (and demote to float64 when real)
+        vc = AplValue.from_python(1 + 2j)
+        assert vc.is_complex and vc.arr.dtype == np.complex128
+        vr = AplValue.from_python(1 + 0j)
+        assert vr.is_real and vr.arr.dtype == np.float64
 
 
 # ---------------------------------------------------------------------------

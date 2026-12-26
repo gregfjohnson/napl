@@ -229,8 +229,20 @@ def _scan_string(line: str, start: int) -> Tuple[AplValue, int]:
     raise AplSyntaxError("unterminated string literal")
 
 
-def _scan_number(line: str, start: int) -> Tuple[float, int]:
-    """Scan one APL numeric literal matching aplette/source/parser/getnum.c."""
+def _starts_number(line: str, idx: int) -> bool:
+    n = len(line)
+    if idx >= n:
+        return False
+    ch = line[idx]
+    return (
+        ("0" <= ch <= "9")
+        or ch == "`"
+        or (ch == "." and idx + 1 < n and "0" <= line[idx + 1] <= "9")
+    )
+
+
+def _scan_real_number(line: str, start: int) -> Tuple[float, int]:
+    """Scan one real APL numeric literal matching aplette/source/parser/getnum.c."""
     n = len(line)
     i = start
     neg = False
@@ -245,7 +257,6 @@ def _scan_number(line: str, start: int) -> Tuple[float, int]:
 
     has_frac = False
     if i < n and line[i] == ".":
-        frac_dot = i
         i += 1
         frac_start = i
         while i < n and "0" <= line[i] <= "9":
@@ -253,9 +264,6 @@ def _scan_number(line: str, start: int) -> Tuple[float, int]:
         has_frac = i > frac_start
         if not has_int and not has_frac:
             raise AplSyntaxError("malformed numeric literal")
-        if not has_frac and neg and not has_int:
-            raise AplSyntaxError("malformed numeric literal")
-        _ = frac_dot
 
     if not has_int and not has_frac:
         raise AplSyntaxError("malformed numeric literal")
@@ -277,9 +285,6 @@ def _scan_number(line: str, start: int) -> Tuple[float, int]:
             exp_str = ("e-" if exp_neg else "e") + line[exp_digits_start:j]
             i = j
         else:
-            # In aplette getnum.c, e/E without digits yields exponent 0 if followed by non-digit;
-            # wait: if an identifier immediately follows a number like `1e`, treat as syntax error
-            # unless we strictly parse exponent digits. Raise syntax error on bare trailing `1e` or `1e\``.
             raise AplSyntaxError(f"malformed exponent at column {e_pos}")
 
     num_text = ("-" if neg else "") + mant_str + exp_str
@@ -290,6 +295,23 @@ def _scan_number(line: str, start: int) -> Tuple[float, int]:
     if val == 0.0:
         val = 0.0
     return val, i
+
+
+def _scan_number(line: str, start: int) -> Tuple[float | complex, int]:
+    """Scan one real or complex APL numeric literal (`3J4`, `` `1J`2 ``, `0j1`).
+
+    Does NOT collide with `J.` outer product because `J` is only parsed as a
+    complex separator when immediately attached to a real part AND immediately
+    followed by a numeric literal (never `.` followed by an operator).
+    """
+    re_val, i = _scan_real_number(line, start)
+    n = len(line)
+    if i < n and line[i] in ("J", "j") and _starts_number(line, i + 1):
+        im_val, i = _scan_real_number(line, i + 1)
+        if im_val != 0.0:
+            return complex(re_val, im_val), i
+        return re_val, i
+    return re_val, i
 
 
 def _check_balanced_delimiters(tokens: List[Token]) -> None:

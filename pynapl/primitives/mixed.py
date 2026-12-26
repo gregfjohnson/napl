@@ -23,7 +23,7 @@ from ..errors import (
     AplRankError,
 )
 from ..fuzz import fuzz_cmp, fuzz_eq_array
-from ..values import AplValue, CHAR_DTYPE, NUM_DTYPE
+from ..values import AplValue, CHAR_DTYPE, COMPLEX_DTYPE, NUM_DTYPE
 from .operators import apply_inner_product, resolve_axis
 
 
@@ -47,14 +47,14 @@ def apply_reshape(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
     dtype = NUM_DTYPE if rhs.is_numeric else CHAR_DTYPE
 
     if total == 0:
-        return (
-            AplValue.empty_num(target_shape)
-            if rhs.is_numeric
-            else AplValue.empty_char(target_shape)
-        )
+        if rhs.is_char:
+            return AplValue.empty_char(target_shape)
+        if rhs.is_complex:
+            return AplValue.empty_complex(target_shape)
+        return AplValue.empty_num(target_shape)
     if rhs.size == 0:
         return AplValue.from_array_unchecked(
-            np.full(target_shape, rhs.fill_element, dtype=dtype)
+            np.full(target_shape, rhs.fill_element, dtype=rhs.arr.dtype)
         )
 
     flat = rhs.arr.ravel()
@@ -105,6 +105,16 @@ def apply_iota_dyadic(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
         return AplValue.from_array_unchecked(out.reshape(rhs.shape))
 
     ct = env.ct
+    if lhs.is_complex or rhs.is_complex:
+        # Vectorized pairwise complex tolerant matching
+        lc = lhs.arr.astype(COMPLEX_DTYPE)
+        rc = flat_r.astype(COMPLEX_DTYPE)
+        eq_mat = fuzz_eq_array(rc[:, None], lc[None, :], ct).astype(bool)
+        has_hit = eq_mat.any(axis=1)
+        first_idx = eq_mat.argmax(axis=1)
+        out = np.where(has_hit, first_idx + env.io, not_found).astype(NUM_DTYPE)
+        return AplValue.from_array_unchecked(out.reshape(rhs.shape))
+
     lhs_arr = lhs.arr
     order = np.argsort(lhs_arr, kind="mergesort")
     sorted_lhs = lhs_arr[order]
@@ -167,6 +177,12 @@ def apply_membership(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
         return AplValue.from_array_unchecked(hit.astype(NUM_DTYPE).reshape(lhs.shape))
 
     ct = env.ct
+    if lhs.is_complex or rhs.is_complex:
+        lc = flat_l.astype(COMPLEX_DTYPE)
+        rc = rhs.arr.ravel().astype(COMPLEX_DTYPE)
+        hit = fuzz_eq_array(lc[:, None], rc[None, :], ct).astype(bool).any(axis=1)
+        return AplValue.from_array_unchecked(hit.astype(NUM_DTYPE).reshape(lhs.shape))
+
     if ct == 0.0:
         hit = np.isin(flat_l, rhs.arr.ravel())
         return AplValue.from_array_unchecked(hit.astype(NUM_DTYPE).reshape(lhs.shape))
@@ -208,8 +224,8 @@ def apply_grade(
 
     # Fast C-speed vectorized path for 1D arrays
     if rhs.rank == 1:
-        arr = rhs.arr
         if rhs.is_numeric:
+            arr = rhs.require_real(env.ct)
             key = -arr if descending else arr
             order = np.argsort(key, kind="mergesort")
             ct = env.ct
@@ -239,7 +255,8 @@ def apply_grade(
             return AplValue.from_array_unchecked((order + env.io).astype(NUM_DTYPE))
 
     # General higher-rank lexicographic grade
-    moved = np.moveaxis(rhs.arr, ax, 0)
+    src_arr = rhs.require_real(env.ct) if rhs.is_numeric else rhs.arr
+    moved = np.moveaxis(src_arr, ax, 0)
     slices = [moved[i].ravel().tolist() for i in range(n)]
     ct = env.ct
     is_num = rhs.is_numeric
@@ -272,7 +289,7 @@ def apply_base(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
 
     # Determine contracting length
     if lhs.rank == 0 or lhs.size == 1:
-        radix = float(lhs.arr.reshape(()))
+        radix = lhs.arr.reshape(()).item()
         k = rhs.shape[0] if rhs.rank > 0 else 1
         radices = [radix] * k
     else:
@@ -308,24 +325,29 @@ def apply_rep(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
         return AplValue.empty_num(out_shape)
 
     radices = lhs.arr.ravel().tolist()
-    rem = rhs.arr.ravel().astype(NUM_DTYPE).copy()
+    is_cplx = lhs.is_complex or rhs.is_complex
+    out_dtype = COMPLEX_DTYPE if is_cplx else NUM_DTYPE
+    rem = rhs.arr.ravel().astype(out_dtype).copy()
     n_rad = len(radices)
     n_val = rem.size
 
-    out = np.empty((n_rad, n_val), dtype=NUM_DTYPE)
+    out = np.empty((n_rad, n_val), dtype=out_dtype)
     for i in range(n_rad - 1, -1, -1):
         r = radices[i]
-        if r == 0.0:
+        if r == 0:
             out[i] = rem
             rem = np.zeros_like(rem)
         else:
-            q = np.floor(rem / r)
+            if is_cplx:
+                from ..fuzz import fuzz_complex_floor
+                q = fuzz_complex_floor(rem / r, env.ct)
+            else:
+                q = np.floor(rem / r)
             digit = rem - q * r
-            digit = np.where(digit == 0.0, 0.0, digit)
             out[i] = digit
             rem = q
 
-    return AplValue.from_array_unchecked(out.reshape(out_shape))
+    return AplValue.from_numeric_array(out.reshape(out_shape))
 
 
 # ---------------------------------------------------------------------------
@@ -363,11 +385,11 @@ def apply_deal(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
 
 
 def apply_domino_monadic(rhs: AplValue, env: Env) -> AplValue:
-    """Monadic `⌹ m`: matrix inverse (or scalar reciprocal; Moore-Penrose pseudoinverse if tall)."""
+    """Monadic `⌹ m`: matrix inverse (real & complex)."""
     arr = rhs.require_numeric()
     if rhs.rank == 0:
-        v = float(arr.item())
-        if v == 0.0:
+        v = arr.item()
+        if v == 0:
             raise AplDomainError("singular scalar in domino")
         return AplValue.scalar_num(1.0 / v)
     if rhs.rank > 2:
@@ -378,15 +400,15 @@ def apply_domino_monadic(rhs: AplValue, env: Env) -> AplValue:
     if rows < cols:
         raise AplDomainError("domino requires rows >= cols")
 
-    eye = np.eye(rows, dtype=NUM_DTYPE)
+    eye = np.eye(rows, dtype=mat.dtype)
     res = _solve_linear(mat, eye)
     if rhs.rank == 1:
         res = res.reshape((rows,))
-    return AplValue.from_array_unchecked(res)
+    return AplValue.from_numeric_array(res)
 
 
 def apply_domino_dyadic(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
-    """Dyadic `b ⌹ a`: solve a x = b (exact for square, least-squares for overdetermined)."""
+    """Dyadic `b ⌹ a`: solve a x = b (exact square / least-squares overdetermined; real & complex)."""
     b_arr = lhs.require_numeric()
     a_arr = rhs.require_numeric()
 
@@ -394,35 +416,36 @@ def apply_domino_dyadic(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
         raise AplRankError("domino operands must have rank <= 2")
 
     if rhs.rank == 0:
-        v = float(a_arr.item())
-        if v == 0.0:
+        v = a_arr.item()
+        if v == 0:
             raise AplDomainError("singular scalar in domino")
-        res = (b_arr / v).astype(NUM_DTYPE)
-        res = np.where(res == 0.0, 0.0, res)
-        return AplValue.from_array_unchecked(np.array(res, dtype=NUM_DTYPE))
+        return AplValue.from_numeric_array(np.array(b_arr / v, copy=True))
 
     mat = a_arr.reshape((-1, 1)) if rhs.rank == 1 else a_arr
     rows, cols = mat.shape
     if rows < cols:
         raise AplDomainError("domino requires rows >= cols")
 
+    common_dtype = np.result_type(mat.dtype, b_arr.dtype)
+    mat = mat.astype(common_dtype, copy=False)
     if lhs.rank == 0:
-        b_mat = np.full((rows,), float(b_arr.item()), dtype=NUM_DTYPE)
+        b_mat = np.full((rows,), b_arr.item(), dtype=common_dtype)
     else:
         if b_arr.shape[0] != rows:
             raise AplLengthError(
                 f"domino row count mismatch ({b_arr.shape[0]} vs {rows})"
             )
-        b_mat = b_arr
+        b_mat = b_arr.astype(common_dtype, copy=False)
 
     res = _solve_linear(mat, b_mat)
     if rhs.rank == 1 and lhs.rank <= 1:
         res = res.reshape(())
-    return AplValue.from_array_unchecked(res)
+    return AplValue.from_numeric_array(res)
 
 
 def _solve_linear(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     rows, cols = a.shape
+    common_dtype = np.result_type(a.dtype, b.dtype)
     try:
         if rows == cols:
             res = np.linalg.solve(a, b)
@@ -433,7 +456,11 @@ def _solve_linear(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     except np.linalg.LinAlgError as exc:
         raise AplDomainError(f"singular matrix in domino: {exc}") from exc
 
-    res = np.array(res, dtype=NUM_DTYPE)
+    res = np.array(res, dtype=common_dtype)
+    if np.iscomplexobj(res):
+        re = np.where(np.abs(res.real) < 1e-15, 0.0, res.real)
+        im = np.where(np.abs(res.imag) < 1e-15, 0.0, res.imag)
+        return (re + 1j * im).astype(COMPLEX_DTYPE)
     res = np.where(np.abs(res) < 1e-15, 0.0, res)
     res = np.where(res == 0.0, 0.0, res)
     return res

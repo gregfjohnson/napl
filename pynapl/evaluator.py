@@ -296,10 +296,11 @@ def _apply_index_write(
 
     idx_arrays, target_shape = _normalize_index_slots(base.shape, slots, env)
 
+    common_dtype = base.arr.dtype if base.is_char else np.result_type(base.arr.dtype, rhs.arr.dtype)
     if rhs.rank == 0 or (rhs.rank == 1 and rhs.size == 1 and target_shape != (1,)):
-        src_arr = np.full(target_shape, rhs.arr.reshape(()).item(), dtype=base.arr.dtype)
+        src_arr = np.full(target_shape, rhs.arr.reshape(()).item(), dtype=common_dtype)
     elif rhs.shape == target_shape:
-        src_arr = rhs.arr
+        src_arr = rhs.arr.astype(common_dtype, copy=False)
     else:
         if rhs.rank != len(target_shape):
             raise AplRankError(
@@ -309,14 +310,14 @@ def _apply_index_write(
             f"indexed assignment shape mismatch ({rhs.shape} vs {target_shape})"
         )
 
-    new_buf = base.arr.copy()
+    new_buf = base.arr.astype(common_dtype, copy=True)
     if all(d > 0 for d in target_shape):
         fancy = _build_broadcast_index_tuple(idx_arrays, target_shape)
         if target_shape == ():
             new_buf[fancy] = src_arr.reshape(())
         else:
             new_buf[fancy] = src_arr
-    return AplValue.from_array_unchecked(new_buf)
+    return AplValue.from_array_unchecked(new_buf) if base.is_char else AplValue.from_numeric_array(new_buf)
 
 
 # ---------------------------------------------------------------------------

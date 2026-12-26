@@ -52,18 +52,59 @@ def fuzz_cmp(d1: float, d2: float, ct: float = DEFAULT_CT) -> int:
 def fuzz_eq_array(
     a: np.ndarray, b: np.ndarray, ct: float = DEFAULT_CT
 ) -> np.ndarray:
-    """Vectorized tolerant equality matching aplette/source/utility/fuzz.c."""
+    """Vectorized tolerant equality matching aplette/source/utility/fuzz.c (real & complex)."""
+    a = np.asarray(a)
+    b = np.asarray(b)
+    if np.iscomplexobj(a) or np.iscomplexobj(b):
+        return fuzz_eq_complex_array(a, b, ct)
     a = np.asarray(a, dtype=np.float64)
     b = np.asarray(b, dtype=np.float64)
     if ct == 0.0:
         return (a == b).astype(np.float64)
     tol = np.maximum(np.abs(a), np.abs(b)) * ct
-    # Overflow-safe `(a + tol >= b) & (b + tol >= a)`:
-    # If `a + tol` overflows to +inf for finite `a, b > 0`, `a + tol >= b` is True,
-    # matching the overflow-safe scalar check. Guard opposite-sign huge values via `tol`.
     with np.errstate(over="ignore", invalid="ignore"):
         eq = (a == b) | ((a + tol >= b) & (b + tol >= a))
     return eq.astype(np.float64)
+
+
+def fuzz_eq_complex_array(
+    a: np.ndarray, b: np.ndarray, ct: float = DEFAULT_CT
+) -> np.ndarray:
+    """Vectorized tolerant equality for complex arrays: |a - b| <= ct * max(|a|, |b|)."""
+    ac = np.asarray(a, dtype=np.complex128)
+    bc = np.asarray(b, dtype=np.complex128)
+    if ct == 0.0:
+        return (ac == bc).astype(np.float64)
+    tol = np.maximum(np.abs(ac), np.abs(bc)) * ct
+    with np.errstate(over="ignore", invalid="ignore"):
+        eq = (ac == bc) | (np.abs(ac - bc) <= tol)
+    return eq.astype(np.float64)
+
+
+def fuzz_complex_floor(z: np.ndarray, ct: float = DEFAULT_CT) -> np.ndarray:
+    """McDonnell's Gaussian integer floor for complex arrays."""
+    zc = np.asarray(z, dtype=np.complex128)
+    re = zc.real
+    im = zc.imag
+    x = fuzz_floor(re, ct)
+    y = fuzz_floor(im, ct)
+    fx = re - x
+    fy = im - y
+    # Clamp slight negative fractional residuals caused by tolerant floor
+    fx = np.where(fx < 0.0, 0.0, fx)
+    fy = np.where(fy < 0.0, 0.0, fy)
+    over = (fx + fy) >= 1.0
+    inc_x = over & (fx >= fy)
+    inc_y = over & (fx < fy)
+    out_re = np.where(inc_x, x + 1.0, x)
+    out_im = np.where(inc_y, y + 1.0, y)
+    return (out_re + 1j * out_im).astype(np.complex128)
+
+
+def fuzz_complex_ceil(z: np.ndarray, ct: float = DEFAULT_CT) -> np.ndarray:
+    """McDonnell's Gaussian integer ceiling: ceil(z) == -floor(-z)."""
+    zc = np.asarray(z, dtype=np.complex128)
+    return -fuzz_complex_floor(-zc, ct)
 
 
 def fuzz_ne_array(

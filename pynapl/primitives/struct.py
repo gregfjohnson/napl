@@ -35,7 +35,7 @@ def apply_catenate_laminate(
     if lhs.is_char != rhs.is_char:
         raise AplDomainError("cannot catenate character and numeric arrays")
 
-    dtype = lhs.arr.dtype
+    dtype = lhs.arr.dtype if lhs.is_char else np.result_type(lhs.arr.dtype, rhs.arr.dtype)
 
     # Determine whether this is laminate (non-integer axis) or catenate
     if axis_val is not None:
@@ -83,15 +83,15 @@ def apply_catenate_laminate(
         if dim_i != ax and a_arr.shape[dim_i] != b_arr.shape[dim_i]:
             raise AplLengthError("sizes do not match")
 
-    res = np.concatenate((a_arr, b_arr), axis=ax)
-    return AplValue.from_array_unchecked(res)
+    res = np.concatenate((a_arr.astype(dtype, copy=False), b_arr.astype(dtype, copy=False)), axis=ax)
+    return AplValue.from_array_unchecked(res) if lhs.is_char else AplValue.from_numeric_array(res)
 
 
 def _apply_laminate(
     lhs: AplValue, rhs: AplValue, k_float: float, env: Env
 ) -> AplValue:
     """Laminate `lhs ,[k] rhs` along fractional axis `k`."""
-    dtype = lhs.arr.dtype
+    dtype = lhs.arr.dtype if lhs.is_char else np.result_type(lhs.arr.dtype, rhs.arr.dtype)
     max_rank = max(lhs.rank, rhs.rank)
 
     # Valid fractional k satisfies (io - 1) < k < (io + max_rank)
@@ -118,8 +118,8 @@ def _apply_laminate(
     elif lhs.shape != rhs.shape:
         raise AplLengthError("laminate operand shapes do not match")
 
-    res = np.stack((a_arr, b_arr), axis=insert_pos)
-    return AplValue.from_array_unchecked(res)
+    res = np.stack((a_arr.astype(dtype, copy=False), b_arr.astype(dtype, copy=False)), axis=insert_pos)
+    return AplValue.from_array_unchecked(res) if lhs.is_char else AplValue.from_numeric_array(res)
 
 
 def apply_take(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:

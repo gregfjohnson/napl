@@ -291,7 +291,7 @@ def save_workspace(session: Session, path: str | os.PathLike[str]) -> Path:
             continue
         if entry.kind == SymbolKind.LV and isinstance(entry.value, AplValue):
             val = entry.value
-            kind = "num" if val.is_numeric else "char"
+            kind = "char" if val.is_char else ("complex" if val.is_complex else "num")
             shape = list(val.shape)
             if val.size > 0:
                 key = f"v{var_idx}"
@@ -382,7 +382,12 @@ def load_workspace(session: Session, path: str | os.PathLike[str]) -> Path:
             shape = tuple(int(d) for d in var_desc["shape"])
             key = var_desc.get("key")
             if key is None:
-                val = AplValue.empty_num(shape) if kind == "num" else AplValue.empty_char(shape)
+                if kind == "char":
+                    val = AplValue.empty_char(shape)
+                elif kind == "complex":
+                    val = AplValue.empty_complex(shape)
+                else:
+                    val = AplValue.empty_num(shape)
             else:
                 raw_arr = np.array(npz[key], copy=True)
                 val = AplValue.from_array_unchecked(raw_arr)

@@ -211,7 +211,7 @@ G
 
         # Rejects invalid dtype on write
         with pytest.raises(AplDomainError):
-            s.v.bad = np.array([1 + 2j])
+            s.v.bad = np.array([1, "a"], dtype=object)
 
         # Builtin names in APL don't clash with Python builtins because of `v.` namespace
         s.v["sum"] = [1, 2, 3]

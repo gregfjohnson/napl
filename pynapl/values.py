@@ -1,17 +1,20 @@
 """Core APL array value container with strict immutability and dtype invariants.
 
 Invariants enforced by AplValue:
-1. Homogeneous dtype: strictly np.float64 (numeric) or dtype='<U1' (char).
-   Never ragged, never object, never complex.
-2. Immutability: the underlying ndarray ALWAYS has write=False.
-   Slices/reshapes/transposes may share memory safely; indexed assignment
-   performs copy-on-write and rebinds.
-3. True rank preservation: 0-rank scalars (shape == ()) are distinct from
+1. Homogeneous dtype: strictly np.float64 (real numeric), np.complex128
+   (auto-promoted complex numeric), or dtype='<U1' (char).
+   Never ragged, never object.
+2. Auto-promotion / auto-demotion:
+   Real arrays remain np.float64 (zero penalty for real math & matplotlib/SciPy).
+   Complex arrays use np.complex128 and demote back to np.float64 whenever all
+   imaginary parts are exactly zero.
+3. Immutability: the underlying ndarray ALWAYS has write=False.
+4. True rank preservation: 0-rank scalars (shape == ()) are distinct from
    1-element vectors (shape == (1,)). Empty arrays preserve dtype and full shape.
-4. Ownership boundary:
+5. Ownership boundary:
    - Python -> APL copies writable incoming arrays and freezes the copy read-only.
    - APL -> Python (`to_python()`) returns a fresh writable ndarray copy.
-   - Live inspection (`raw_array`) returns the read-only ndarray directly.
+   - Live inspection (`arr`) returns the read-only ndarray directly.
 """
 
 from __future__ import annotations
@@ -21,10 +24,11 @@ from typing import Any, Sequence, Tuple
 import numpy as np
 
 from .errors import AplDomainError, AplLengthError, AplRankError
-from .fuzz import DEFAULT_CT, fuzz_cmp, fuzz_eq_array, fuzz_to_int
+from .fuzz import DEFAULT_CT, fuzz_eq_array, fuzz_to_int
 
 CHAR_DTYPE = np.dtype("U1")
 NUM_DTYPE = np.dtype(np.float64)
+COMPLEX_DTYPE = np.dtype(np.complex128)
 
 
 def _freeze(arr: np.ndarray) -> np.ndarray:
@@ -35,17 +39,32 @@ def _freeze(arr: np.ndarray) -> np.ndarray:
     return arr
 
 
+def _clean_real_zero(arr: np.ndarray) -> np.ndarray:
+    if arr.size == 0:
+        return arr
+    return np.where(arr == 0.0, 0.0, arr)
+
+
+def _demote_if_real(arr: np.ndarray) -> np.ndarray:
+    """Demote complex128 ndarray to float64 if all imaginary parts are zero."""
+    if arr.dtype != COMPLEX_DTYPE:
+        return arr
+    if arr.size == 0:
+        return arr
+    re = _clean_real_zero(arr.real)
+    im = _clean_real_zero(arr.imag)
+    if np.all(im == 0.0):
+        return np.array(re, dtype=NUM_DTYPE, copy=True)
+    return np.array(re + 1j * im, dtype=COMPLEX_DTYPE, copy=True)
+
+
 class AplValue:
     """Immutable wrapper around a homogeneous read-only NumPy array."""
 
     __slots__ = ("_arr",)
 
     def __init__(self, arr: np.ndarray, *, _already_frozen: bool = False) -> None:
-        if arr.dtype == NUM_DTYPE:
-            pass
-        elif arr.dtype == CHAR_DTYPE:
-            pass
-        else:
+        if arr.dtype not in (NUM_DTYPE, COMPLEX_DTYPE, CHAR_DTYPE):
             raise AplDomainError(f"unsupported internal dtype {arr.dtype!r}")
 
         if _already_frozen:
@@ -65,7 +84,15 @@ class AplValue:
 
     @property
     def is_numeric(self) -> bool:
+        return self._arr.dtype in (NUM_DTYPE, COMPLEX_DTYPE)
+
+    @property
+    def is_real(self) -> bool:
         return self._arr.dtype == NUM_DTYPE
+
+    @property
+    def is_complex(self) -> bool:
+        return self._arr.dtype == COMPLEX_DTYPE
 
     @property
     def is_char(self) -> bool:
@@ -92,8 +119,12 @@ class AplValue:
         return self._arr.size == 0
 
     @property
-    def fill_element(self) -> float | str:
-        return 0.0 if self.is_numeric else " "
+    def fill_element(self) -> float | complex | str:
+        if self.is_char:
+            return " "
+        if self.is_complex:
+            return 0.0 + 0.0j
+        return 0.0
 
     # ------------------------------------------------------------------
     # Constructors
@@ -103,17 +134,38 @@ class AplValue:
     def from_array_unchecked(cls, arr: np.ndarray) -> AplValue:
         """Freeze a newly-created internal ndarray without an extra copy.
 
-        Caller MUST guarantee `arr` has dtype float64 or U1 and holds no
-        external mutable aliases.
+        Caller MUST guarantee `arr` has dtype float64, complex128, or U1
+        and holds no external mutable aliases.
         """
         arr.setflags(write=False)
         return cls(arr, _already_frozen=True)
 
     @classmethod
-    def scalar_num(cls, value: float | int | bool) -> AplValue:
+    def from_numeric_array(cls, arr: np.ndarray) -> AplValue:
+        """Construct a numeric AplValue, auto-demoting complex128 -> float64 when real."""
+        if arr.dtype == COMPLEX_DTYPE:
+            arr = _demote_if_real(arr)
+        elif arr.dtype != NUM_DTYPE:
+            arr = np.array(arr, dtype=NUM_DTYPE, copy=True)
+        else:
+            arr = _clean_real_zero(arr)
+            if not arr.flags.writeable:
+                arr = arr.copy()
+        return cls.from_array_unchecked(arr)
+
+    @classmethod
+    def scalar_num(cls, value: float | int | bool | complex) -> AplValue:
+        if isinstance(value, (complex, np.complexfloating)):
+            im = float(value.imag)
+            re = float(value.real)
+            if im != 0.0:
+                re = 0.0 if re == 0.0 else re
+                im = 0.0 if im == 0.0 else im
+                return cls.from_array_unchecked(np.array(complex(re, im), dtype=COMPLEX_DTYPE))
+            value = re
         val = float(value)
         if val == 0.0:
-            val = 0.0  # avoid -0.0
+            val = 0.0
         arr = np.array(val, dtype=NUM_DTYPE)
         return cls.from_array_unchecked(arr)
 
@@ -126,26 +178,28 @@ class AplValue:
 
     @classmethod
     def from_str(cls, s: str) -> AplValue:
-        """Create an APL character value from a Python str.
-
-        In APL:
-        - '' -> empty char vector, shape (0,)
-        - 'a' (len 1) -> char scalar, shape ()
-        - 'abc' (len > 1) -> char vector, shape (len(s),)
-        """
         if len(s) == 1:
             return cls.scalar_char(s)
         arr = np.array(list(s), dtype=CHAR_DTYPE)
         return cls.from_array_unchecked(arr)
 
     @classmethod
-    def vector_num(cls, values: Sequence[float | int | bool]) -> AplValue:
-        arr = np.array(values, dtype=NUM_DTYPE).reshape((-1,))
-        return cls.from_array_unchecked(arr)
+    def vector_num(cls, values: Sequence[float | int | bool | complex]) -> AplValue:
+        has_complex = any(
+            isinstance(v, (complex, np.complexfloating)) and float(v.imag) != 0.0
+            for v in values
+        )
+        dtype = COMPLEX_DTYPE if has_complex else NUM_DTYPE
+        arr = np.array(values, dtype=dtype).reshape((-1,))
+        return cls.from_numeric_array(arr)
 
     @classmethod
     def empty_num(cls, shape: Tuple[int, ...] = (0,)) -> AplValue:
         return cls._make_empty(shape, NUM_DTYPE)
+
+    @classmethod
+    def empty_complex(cls, shape: Tuple[int, ...] = (0,)) -> AplValue:
+        return cls._make_empty(shape, COMPLEX_DTYPE)
 
     @classmethod
     def empty_char(cls, shape: Tuple[int, ...] = (0,)) -> AplValue:
@@ -157,7 +211,6 @@ class AplValue:
         try:
             arr = np.empty(shape, dtype=dtype)
         except MemoryError:
-            # Broadcast a minimal zero-size seed array (0 bytes allocated)
             seed_shape = tuple(0 if d == 0 else 1 for d in shape)
             arr = np.broadcast_to(np.empty(seed_shape, dtype=dtype), shape)
             return cls(arr, _already_frozen=True)
@@ -168,6 +221,7 @@ class AplValue:
         """Coerce a Python/NumPy object across the Python -> APL boundary.
 
         Always copies writable arrays and freezes the internal ndarray read-only.
+        Accepts real numeric, complex numeric (auto-demoting if all real), and single-char U1/str.
         """
         if isinstance(obj, AplValue):
             return obj
@@ -179,21 +233,21 @@ class AplValue:
             return cls.scalar_num(float(obj))
 
         if isinstance(obj, (complex, np.complexfloating)):
-            raise AplDomainError("complex numbers are not supported")
+            return cls.scalar_num(complex(obj))
 
         if isinstance(obj, np.ndarray):
-            if np.issubdtype(obj.dtype, np.complexfloating):
-                raise AplDomainError("complex arrays are not supported")
             if obj.dtype == np.object_:
                 raise AplDomainError("object/mixed arrays are not supported")
+            if np.issubdtype(obj.dtype, np.complexfloating):
+                arr = np.array(obj, dtype=COMPLEX_DTYPE, copy=True)
+                return cls.from_numeric_array(arr)
             if np.issubdtype(obj.dtype, np.number) or obj.dtype == np.bool_:
                 arr = np.array(obj, dtype=NUM_DTYPE, copy=True)
-                return cls.from_array_unchecked(arr)
+                return cls.from_array_unchecked(_clean_real_zero(arr))
             if obj.dtype.kind == "U":
                 if obj.dtype == CHAR_DTYPE:
                     arr = np.array(obj, dtype=CHAR_DTYPE, copy=True)
                     return cls.from_array_unchecked(arr)
-                # Multi-char U<n> array only allowed if every element is length 1
                 flat = obj.ravel()
                 if all(len(str(x)) == 1 for x in flat):
                     arr = np.array([str(x) for x in flat], dtype=CHAR_DTYPE).reshape(obj.shape)
@@ -221,7 +275,7 @@ class AplValue:
         return out
 
     # ------------------------------------------------------------------
-    # Scalar / integer / boolean coercion helpers
+    # Coercion helpers
     # ------------------------------------------------------------------
 
     def require_numeric(self) -> np.ndarray:
@@ -229,30 +283,47 @@ class AplValue:
             raise AplDomainError("expected numeric array")
         return self._arr
 
+    def require_real(self, ct: float = DEFAULT_CT) -> np.ndarray:
+        """Return float64 ndarray, raising DomainError if any imaginary part is non-zero."""
+        if not self.is_numeric:
+            raise AplDomainError("expected numeric array")
+        if self.is_real:
+            return self._arr
+        re = self._arr.real
+        im = self._arr.imag
+        if self._arr.size > 0:
+            if ct == 0.0:
+                if np.any(im != 0.0):
+                    raise AplDomainError("expected real number")
+            else:
+                tol = np.abs(re) * ct
+                if np.any(np.abs(im) > tol):
+                    raise AplDomainError("expected real number")
+        return np.array(re, dtype=NUM_DTYPE)
+
     def require_char(self) -> np.ndarray:
         if not self.is_char:
             raise AplDomainError("expected character array")
         return self._arr
 
-    def as_scalar_num(self) -> float:
-        """Extract a single float from a scalar or 1-element array (APL scalar rule)."""
-        self.require_numeric()
+    def as_scalar_num(self, ct: float = DEFAULT_CT) -> float:
+        """Extract a single real float from a scalar or 1-element array."""
+        arr = self.require_real(ct)
         if self.size != 1:
             raise AplLengthError("expected scalar or 1-element array")
-        return float(self._arr.reshape(()))
+        return float(arr.reshape(()))
 
     def as_int_scalar(self, ct: float = DEFAULT_CT) -> int:
-        """Extract a single integer (rank 0 or 1-element vector) using fuzz."""
-        self.require_numeric()
+        arr = self.require_real(ct)
         if self.rank > 1:
             raise AplRankError("expected scalar or 1-element vector")
         if self.size != 1:
             raise AplLengthError("expected scalar or 1-element vector")
-        return fuzz_to_int(float(self._arr.reshape(())), ct)
+        return fuzz_to_int(float(arr.reshape(())), ct)
 
     def as_int_array(self, ct: float = DEFAULT_CT) -> np.ndarray:
         """Vectorized conversion to intp ndarray using fuzz tolerance."""
-        arr = self.require_numeric()
+        arr = self.require_real(ct)
         if arr.size == 0:
             return np.empty(arr.shape, dtype=np.intp)
         if not np.all(np.isfinite(arr)):
@@ -263,15 +334,14 @@ class AplValue:
         return rounded.astype(np.intp)
 
     def as_int_vector(self, ct: float = DEFAULT_CT) -> list[int]:
-        """Extract a 1D list of integers (scalar allowed as length-1)."""
-        self.require_numeric()
+        self.require_real(ct)
         if self.rank > 1:
             raise AplRankError("expected scalar or vector")
         return self.as_int_array(ct).ravel().tolist()
 
     def as_bool_array(self, ct: float = DEFAULT_CT) -> np.ndarray:
         """Vectorized validation that elements are 0 or 1 within fuzz tolerance."""
-        arr = self.require_numeric()
+        arr = self.require_real(ct)
         if arr.size == 0:
             return np.empty(arr.shape, dtype=bool)
         is_zero = fuzz_eq_array(arr, np.zeros((), dtype=NUM_DTYPE), ct).astype(bool)
@@ -281,5 +351,5 @@ class AplValue:
         return is_one
 
     def __repr__(self) -> str:
-        kind = "num" if self.is_numeric else "char"
+        kind = "char" if self.is_char else ("complex" if self.is_complex else "num")
         return f"AplValue({kind}, shape={self.shape}, {self._arr!r})"

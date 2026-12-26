@@ -155,17 +155,54 @@ def _spec_width(spec: _ColSpec) -> int:
     return spec.left_ratn + dot + spec.right_ratn
 
 
-def format_number(x: float, pp: int = 9) -> str:
-    """Format a single float64 independently with print precision `pp`."""
+def format_number(x: float | complex, pp: int = 9) -> str:
+    """Format a single float64 or complex128 scalar with print precision `pp`."""
+    if isinstance(x, (complex, np.complexfloating)):
+        re = float(x.real)
+        im = float(x.imag)
+        if im == 0.0:
+            return format_number(re, pp)
+        return f"{format_number(re, pp)}J{format_number(im, pp)}"
     spec = _ColSpec()
-    _update_col_spec(x, pp, spec)
-    return _render_element(x, pp, spec, pad=False)
+    _update_col_spec(float(x), pp, spec)
+    return _render_element(float(x), pp, spec, pad=False)
+
+
+def _format_complex_rows(arr: np.ndarray, pp: int) -> List[str]:
+    """Format a rank >= 2 complex128 array into column-aligned display rows."""
+    if arr.size == 0:
+        return []
+    cols = arr.shape[-1]
+    flat_rows = arr.reshape((-1, cols))
+    raw_rows = [[format_number(val, pp) for val in row] for row in flat_rows.tolist()]
+    widths = [max(len(r[c]) for r in raw_rows) for c in range(cols)]
+    str_rows = [
+        " ".join(s.rjust(w) for s, w in zip(r, widths))
+        for r in raw_rows
+    ]
+
+    def _render(sub: np.ndarray, offset: int) -> Tuple[List[str], int]:
+        if sub.ndim == 2:
+            n_r = sub.shape[0]
+            return str_rows[offset : offset + n_r], offset + n_r
+        out_lines: List[str] = []
+        for idx in range(sub.shape[0]):
+            if idx > 0:
+                out_lines.extend([""] * (sub.ndim - 2))
+            block, offset = _render(sub[idx], offset)
+            out_lines.extend(block)
+        return out_lines, offset
+
+    lines, _ = _render(arr, 0)
+    return lines
 
 
 def _format_num_rows(arr: np.ndarray, pp: int) -> List[str]:
     """Format a rank >= 2 numeric array into column-aligned display rows (including blank plane separators)."""
     if arr.size == 0:
         return []
+    if np.iscomplexobj(arr):
+        return _format_complex_rows(arr, pp)
     cols = arr.shape[-1]
     flat_rows = arr.reshape((-1, cols))
     specs = [_ColSpec() for _ in range(cols)]
@@ -234,9 +271,9 @@ def format_value(val: AplValue, *, pp: int = 9, pw: int = 72) -> str:
     if arr.size == 0:
         return ""
     if arr.ndim == 0:
-        return format_number(float(arr.item()), pp)
+        return format_number(arr.item(), pp)
     if arr.ndim == 1:
-        toks = [format_number(float(x), pp) for x in arr.tolist()]
+        toks = [format_number(x, pp) for x in arr.tolist()]
         return _wrap_tokens(toks, pw)
     return "\n".join(_format_num_rows(arr, pp))
 
@@ -253,12 +290,12 @@ def apply_format_monadic(rhs: AplValue, env: Env) -> AplValue:
 
     arr = rhs.arr
     if arr.ndim == 0:
-        text = format_number(float(arr.item()), env.pp)
+        text = format_number(arr.item(), env.pp)
         return AplValue.from_array_unchecked(np.array(list(text), dtype=CHAR_DTYPE))
     if arr.ndim == 1:
         if arr.size == 0:
             return AplValue.empty_char((0,))
-        text = " ".join(format_number(float(x), env.pp) for x in arr.tolist())
+        text = " ".join(format_number(x, env.pp) for x in arr.tolist())
         return AplValue.from_array_unchecked(np.array(list(text), dtype=CHAR_DTYPE))
 
     if arr.size == 0:
@@ -333,6 +370,7 @@ def apply_format_dyadic(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
     """Dyadic `L ⍕ R` matching aplette/source/format/fp_dfmt.c."""
     if not lhs.is_numeric or not rhs.is_numeric:
         raise AplDomainError("dyadic format requires numeric operands")
+    rhs_real = rhs.require_real(env.ct)
     if lhs.rank > 1:
         raise AplLengthError("dyadic format left argument must be a vector")
 

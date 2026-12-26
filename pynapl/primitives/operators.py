@@ -104,16 +104,16 @@ def apply_reduce(
 
     # Vectorized C-speed NumPy fast paths for numeric associative/alternating ops
     if rhs.is_numeric:
-        if op in _NP_REDUCE_UFUNC:
+        if op in ("+", "×") or (rhs.is_real and op in _NP_REDUCE_UFUNC):
             res = _NP_REDUCE_UFUNC[op].reduce(rhs.arr, axis=axis)
-            return AplValue.from_array_unchecked(_clean_zero(np.array(res, dtype=NUM_DTYPE)))
+            return AplValue.from_numeric_array(np.array(res, copy=True))
         if op == "-":
             # Right-to-left alternating sum: a[0] - a[1] + a[2] - ...
             signs = np.ones(n, dtype=NUM_DTYPE)
             signs[1::2] = -1.0
             sign_shape = (1,) * axis + (n,) + (1,) * (rhs.rank - axis - 1)
             res = np.sum(rhs.arr * signs.reshape(sign_shape), axis=axis)
-            return AplValue.from_array_unchecked(_clean_zero(np.array(res, dtype=NUM_DTYPE)))
+            return AplValue.from_numeric_array(np.array(res, copy=True))
         if op in ("∧", "∨"):
             b = rhs.as_bool_array(env.ct)
             res = (np.logical_and if op == "∧" else np.logical_or).reduce(b, axis=axis)
@@ -147,16 +147,16 @@ def apply_scan(
 
     # O(N) C-speed NumPy accumulate fast paths for numeric associative/alternating ops
     if rhs.is_numeric:
-        if op in _NP_REDUCE_UFUNC:
+        if op in ("+", "×") or (rhs.is_real and op in _NP_REDUCE_UFUNC):
             res = _NP_REDUCE_UFUNC[op].accumulate(rhs.arr, axis=axis)
-            return AplValue.from_array_unchecked(_clean_zero(np.array(res, dtype=NUM_DTYPE)))
+            return AplValue.from_numeric_array(np.array(res, copy=True))
         if op == "-":
             # (-\ x)[k] == sum_{j=0..k} (-1)^j * x[j]
             signs = np.ones(n, dtype=NUM_DTYPE)
             signs[1::2] = -1.0
             sign_shape = (1,) * axis + (n,) + (1,) * (rhs.rank - axis - 1)
             res = np.cumsum(rhs.arr * signs.reshape(sign_shape), axis=axis)
-            return AplValue.from_array_unchecked(_clean_zero(np.array(res, dtype=NUM_DTYPE)))
+            return AplValue.from_numeric_array(np.array(res, copy=True))
         if op in ("∧", "∨"):
             b = rhs.as_bool_array(env.ct)
             res = (np.logical_and if op == "∧" else np.logical_or).accumulate(b, axis=axis)
@@ -344,7 +344,7 @@ def apply_inner_product(
             np.full(out_shape, REDUCE_IDENTITY[f_op], dtype=NUM_DTYPE)
         )
 
-    # Fast path for standard numeric matrix/vector multiply `+.×`
+    # Fast path for standard numeric matrix/vector multiply `+.×` (real & complex)
     if (
         f_op == "+"
         and g_op == "×"
@@ -353,9 +353,8 @@ def apply_inner_product(
         and a_arr.size > 0
         and b_arr.size > 0
     ):
-        res = np.tensordot(a_arr, b_arr, axes=([-1], [0])).astype(NUM_DTYPE)
-        res = np.where(res == 0.0, 0.0, res)
-        return AplValue.from_array_unchecked(np.array(res, dtype=NUM_DTYPE))
+        res = np.tensordot(a_arr, b_arr, axes=([-1], [0]))
+        return AplValue.from_numeric_array(np.array(res, copy=True))
 
     # General exact APL path: fold right-to-left over k = k-1 .. 0
     a_exp = a_arr.reshape(lead_shape + (k,) + (1,) * len(trail_shape))

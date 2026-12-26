@@ -68,10 +68,12 @@ class TestScalarAndTrig:
         np.testing.assert_allclose(s("`7 O 7 O 0.7"), 0.7)
         assert math.isinf(float(s("`7 O 1")))
 
-        with pytest.raises(AplLimitError):
-            s("`1 O 2")
+        # Out-of-real-domain arcsin auto-promotes to complex128
+        res_c = s("`1 O 2")
+        assert res_c.dtype == np.complex128
+        np.testing.assert_allclose(res_c, np.arcsin(2 + 0j))
         with pytest.raises(AplDomainError):
-            s("8 O 1")
+            s("13 O 1")
 
     def test_residue_with_and_without_fuzz(self) -> None:
         s = Session(io=1)
