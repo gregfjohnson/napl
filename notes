@@ -1,5 +1,0 @@
-to restart pynapl thread from anywhere:
-    agy --conversation d9c67c9f-54eb-446c-80b1-fb2d4d8842aa
-
-from this directory:
-    agy -c
