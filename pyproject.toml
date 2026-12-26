@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pynapl"
+version = "0.1.0"
+description = "Python + NumPy reimplementation of aplette (openAPL)"
+readme = "DESIGN.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.21",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=6.2",
+]
+
+[project.scripts]
+pynapl = "pynapl.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["pynapl*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

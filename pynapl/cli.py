@@ -1,0 +1,87 @@
+"""Command-line entry point for pynapl (aplette-compatible io=1 default)."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import List, Optional
+
+from .errors import AplError
+from .session import Session, SessionExit
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="pynapl",
+        description="Python + NumPy APL interpreter (aplette-compatible touchtype ASCII)",
+    )
+    parser.add_argument(
+        "-e",
+        "--eval",
+        action="append",
+        default=[],
+        metavar="EXPR",
+        help="Evaluate an APL expression and print its result (may be repeated)",
+    )
+    parser.add_argument(
+        "--io",
+        type=int,
+        choices=(0, 1),
+        default=1,
+        help="Initial index origin Lio (default: 1 for aplette compatibility)",
+    )
+    parser.add_argument(
+        "--no-banner",
+        action="store_true",
+        help="Suppress the interactive startup banner",
+    )
+    parser.add_argument(
+        "script",
+        nargs="?",
+        help="Optional APL script file to execute",
+    )
+    parser.add_argument(
+        "script_args",
+        nargs=argparse.REMAINDER,
+        help="Arguments exposed to the script via Largv",
+    )
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    ns = parser.parse_args(argv)
+
+    script_argv = ([ns.script] + list(ns.script_args)) if ns.script else []
+    session = Session(io=ns.io, argv=script_argv)
+
+    if ns.eval:
+        for expr in ns.eval:
+            try:
+                session.execute_line(expr, print_result=True)
+            except SessionExit:
+                return 0
+            except AplError as exc:
+                sys.stderr.write(exc.format_message() + "\n")
+                return 1
+        return 0
+
+    if ns.script:
+        try:
+            with open(ns.script, "r", encoding="utf-8") as fh:
+                session.run_stream(fh, print_results=True)
+        except OSError as exc:
+            sys.stderr.write(f"pynapl: {exc}\n")
+            return 1
+        return 0
+
+    if not sys.stdin.isatty():
+        session.run_stream(sys.stdin, print_results=True)
+        return 0
+
+    session.repl(show_banner=not ns.no_banner)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
