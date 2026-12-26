@@ -244,8 +244,8 @@ class Env:
     @pp.setter
     def pp(self, value: int) -> None:
         iv = int(value)
-        if iv < 1 or iv > 16:
-            raise AplDomainError("print precision (Lpp) must be between 1 and 16")
+        if iv < 1 or iv > 25:
+            raise AplDomainError("print precision (Lpp) must be between 1 and 25")
         self._pp = iv
 
     @property

@@ -1,12 +1,43 @@
-"""APL primitive functions and formatting."""
+"""APL primitive functions, operators, and formatting."""
 
-from .format import format_value
-from .mixed import apply_mixed_dyadic, apply_mixed_monadic
+from .format import apply_format_dyadic, apply_format_monadic, format_value
+from .mixed import (
+    apply_base,
+    apply_deal,
+    apply_domino_dyadic,
+    apply_domino_monadic,
+    apply_grade,
+    apply_iota_dyadic,
+    apply_iota_monadic,
+    apply_membership,
+    apply_rep,
+    apply_reshape,
+    apply_roll,
+    apply_shape,
+)
+from .operators import (
+    apply_compress,
+    apply_expand,
+    apply_inner_product,
+    apply_outer_product,
+    apply_reduce,
+    apply_scan,
+)
 from .scalar import (
     SCALAR_DYADIC_OPS,
     SCALAR_MONADIC_OPS,
     apply_scalar_dyadic,
     apply_scalar_monadic,
+)
+from .struct import (
+    apply_catenate_laminate,
+    apply_drop,
+    apply_ravel,
+    apply_reverse,
+    apply_rotate,
+    apply_take,
+    apply_transpose_dyadic,
+    apply_transpose_monadic,
 )
 
 __all__ = [
@@ -14,7 +45,33 @@ __all__ = [
     "SCALAR_DYADIC_OPS",
     "apply_scalar_monadic",
     "apply_scalar_dyadic",
-    "apply_mixed_monadic",
-    "apply_mixed_dyadic",
+    "apply_reduce",
+    "apply_scan",
+    "apply_compress",
+    "apply_expand",
+    "apply_inner_product",
+    "apply_outer_product",
+    "apply_shape",
+    "apply_reshape",
+    "apply_iota_monadic",
+    "apply_iota_dyadic",
+    "apply_membership",
+    "apply_grade",
+    "apply_base",
+    "apply_rep",
+    "apply_roll",
+    "apply_deal",
+    "apply_domino_monadic",
+    "apply_domino_dyadic",
+    "apply_ravel",
+    "apply_catenate_laminate",
+    "apply_take",
+    "apply_drop",
+    "apply_reverse",
+    "apply_rotate",
+    "apply_transpose_monadic",
+    "apply_transpose_dyadic",
+    "apply_format_monadic",
+    "apply_format_dyadic",
     "format_value",
 ]

@@ -145,12 +145,22 @@ class AplValue:
 
     @classmethod
     def empty_num(cls, shape: Tuple[int, ...] = (0,)) -> AplValue:
-        arr = np.empty(shape, dtype=NUM_DTYPE)
-        return cls.from_array_unchecked(arr)
+        return cls._make_empty(shape, NUM_DTYPE)
 
     @classmethod
     def empty_char(cls, shape: Tuple[int, ...] = (0,)) -> AplValue:
-        arr = np.empty(shape, dtype=CHAR_DTYPE)
+        return cls._make_empty(shape, CHAR_DTYPE)
+
+    @classmethod
+    def _make_empty(cls, shape: Tuple[int, ...], dtype: np.dtype) -> AplValue:
+        """Create a read-only zero-size ndarray of arbitrary shape without stride overflow."""
+        try:
+            arr = np.empty(shape, dtype=dtype)
+        except MemoryError:
+            # Broadcast a minimal zero-size seed array (0 bytes allocated)
+            seed_shape = tuple(0 if d == 0 else 1 for d in shape)
+            arr = np.broadcast_to(np.empty(seed_shape, dtype=dtype), shape)
+            return cls(arr, _already_frozen=True)
         return cls.from_array_unchecked(arr)
 
     @classmethod

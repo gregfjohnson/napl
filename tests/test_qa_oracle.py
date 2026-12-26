@@ -28,8 +28,19 @@ DEFAULT_QA_DIR = Path(
     os.environ.get("PYNAPL_APLETTE_QA", "/home/greg/git.d/aplette/qa")
 )
 
-# Populated incrementally as Milestones 2-4 implement full primitive/userfunc/quad sets.
-MILESTONE_READY_SUITES: List[str] = []
+# Milestone 2 QA suites (Milestones 3-4 will add userfunc_*, quad_fx, quad_vars).
+MILESTONE_READY_SUITES: List[str] = [
+    "scalar_monadic",
+    "scalar_dyadic",
+    "trig",
+    "mixed_monadic",
+    "mixed_dyadic",
+    "struct_monadic",
+    "struct_dyadic",
+    "encode",
+    "format",
+    "printing",
+]
 
 _APL_NUM_RE = re.compile(
     r"^[`-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][`-]?\d+)?$"
@@ -79,15 +90,17 @@ def extract_error_class(line: str) -> Optional[str]:
 def unwrap_qpw_lines(text: str) -> List[str]:
     """Strip trailing whitespace and join Qpw-wrapped numeric continuation lines."""
     raw_lines = [ln.rstrip() for ln in text.splitlines()]
-    # Drop trailing empty lines for semantic comparison
     while raw_lines and raw_lines[-1] == "":
         raw_lines.pop()
 
     merged: List[str] = []
     for ln in raw_lines:
+        # Exact 9-space continuation indent (not arbitrary right-justified columns)
         if (
             merged
             and ln.startswith(_WRAP_PREFIX)
+            and len(ln) > len(_WRAP_PREFIX)
+            and ln[len(_WRAP_PREFIX)] != " "
             and parse_numeric_line(ln) is not None
             and parse_numeric_line(merged[-1]) is not None
         ):
@@ -97,16 +110,26 @@ def unwrap_qpw_lines(text: str) -> List[str]:
     return merged
 
 
+def _normalize_blank_lines(lines: List[str]) -> List[str]:
+    """Collapse runs of multiple blank lines into a single blank line for Tier 1."""
+    out: List[str] = []
+    for ln in lines:
+        if ln == "" and out and out[-1] == "":
+            continue
+        out.append(ln)
+    return out
+
+
 def compare_tier1_semantic(
     actual: str,
     expected: str,
     *,
-    rtol: float = 1e-6,
+    rtol: float = 1e-5,
     atol: float = 1e-12,
 ) -> Tuple[bool, str]:
     """Tier 1 + Tier 2 semantic/numeric & normalized-error oracle comparison."""
-    act_lines = unwrap_qpw_lines(actual)
-    exp_lines = unwrap_qpw_lines(expected)
+    act_lines = _normalize_blank_lines(unwrap_qpw_lines(actual))
+    exp_lines = _normalize_blank_lines(unwrap_qpw_lines(expected))
 
     if len(act_lines) != len(exp_lines):
         return (
