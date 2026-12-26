@@ -65,7 +65,7 @@ _FONT_MAP: List[Tuple[str, str]] = [
     ("O@-", "rotate on first axis"),
     ("O@\\", "transpose"),
     ("%@L", "invert (domino)"),
-    ("J", "outer product (J.)"),
+    ("J", "outer product (J.) / bind & beside"),
     (".", "inner product"),
     ("A@| or H@|", "grade up"),
     ("V@| or G@|", "grade down"),

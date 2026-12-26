@@ -1,5 +1,22 @@
 """APL primitive functions, operators, and formatting."""
 
+from .callable import (
+    AtopTrain,
+    BesideFunc,
+    BindFunc,
+    CommuteFunc,
+    ConstantFunc,
+    DerivedInner,
+    DerivedOuter,
+    DerivedReduce,
+    DerivedScan,
+    ForkTrain,
+    PowerFunc,
+    PrimitiveFunc,
+    RankFunc,
+    TradFuncAdapter,
+    build_train,
+)
 from .format import apply_format_dyadic, apply_format_monadic, format_value
 from .mixed import (
     apply_base,
@@ -54,6 +71,21 @@ from .struct import (
 )
 
 __all__ = [
+    "AtopTrain",
+    "BesideFunc",
+    "BindFunc",
+    "CommuteFunc",
+    "ConstantFunc",
+    "DerivedInner",
+    "DerivedOuter",
+    "DerivedReduce",
+    "DerivedScan",
+    "ForkTrain",
+    "PowerFunc",
+    "PrimitiveFunc",
+    "RankFunc",
+    "TradFuncAdapter",
+    "build_train",
     "SCALAR_MONADIC_OPS",
     "SCALAR_DYADIC_OPS",
     "apply_scalar_monadic",

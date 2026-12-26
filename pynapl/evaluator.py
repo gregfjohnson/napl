@@ -49,8 +49,22 @@ from .errors import (
 from .fuzz import fuzz_to_int
 from .lexer import Token, TokenKind, tokenize
 from .primitives import (
+    AtopTrain,
+    BesideFunc,
+    BindFunc,
+    CommuteFunc,
+    ConstantFunc,
+    DerivedInner,
+    DerivedOuter,
+    DerivedReduce,
+    DerivedScan,
+    ForkTrain,
+    PowerFunc,
+    PrimitiveFunc,
+    RankFunc,
     SCALAR_DYADIC_OPS,
     SCALAR_MONADIC_OPS,
+    TradFuncAdapter,
     apply_base,
     apply_catenate_first,
     apply_catenate_laminate,
@@ -94,6 +108,7 @@ from .primitives import (
     apply_unique,
     apply_where,
     apply_without,
+    build_train,
     format_value,
 )
 from .userfunc import strip_line_labels
@@ -589,6 +604,460 @@ def _can_end_e1(
 
 
 # ---------------------------------------------------------------------------
+# First-class derived function & tacit train parser (right-to-left, L-to-R ops)
+# ---------------------------------------------------------------------------
+
+_DYADIC_OPERATORS = frozenset({
+    TokenKind.DOT,
+    TokenKind.JOT,
+    TokenKind.RANK,
+    TokenKind.POWER,
+})
+
+_ARRAY_RIGHT_DYADIC_OPS = frozenset({
+    TokenKind.JOT,
+    TokenKind.RANK,
+    TokenKind.POWER,
+})
+
+_SLASH_KINDS = frozenset({
+    TokenKind.SLASH,
+    TokenKind.SLASHBAR,
+    TokenKind.BSLASH,
+    TokenKind.BSLASHBAR,
+})
+
+
+def _find_e1_start(tokens: List[Token], lo: int, hi: int) -> Optional[int]:
+    """Pure syntactic start index of an atomic array e1 ending at `hi`, or None."""
+    if hi <= lo:
+        return None
+    cur = hi
+    if tokens[cur - 1].kind == TokenKind.RBKT:
+        lbkt = _find_matching_open(tokens, cur - 1)
+        if lbkt <= lo:
+            return None
+        cur = lbkt
+    tok = tokens[cur - 1]
+    if tok.kind in (
+        TokenKind.VALUE,
+        TokenKind.IDENT,
+        TokenKind.QVAR,
+        TokenKind.QUAD,
+        TokenKind.QQUAD,
+    ):
+        return cur - 1
+    if tok.kind == TokenKind.RPAR:
+        lpar = _find_matching_open(tokens, cur - 1)
+        return lpar if lpar >= lo else None
+    return None
+
+
+def _starts_function_mode(
+    tokens: List[Token],
+    lo: int,
+    hi: int,
+    env: Env,
+    lex_scope: Optional[LexicalScope],
+) -> bool:
+    """Return True if tokens[lo:hi] syntactically ends with a function/operator expression."""
+    if hi <= lo:
+        return False
+    tok = tokens[hi - 1]
+    if tok.kind in (
+        TokenKind.OP,
+        TokenKind.COMMUTE,
+        TokenKind.SLASH,
+        TokenKind.SLASHBAR,
+        TokenKind.BSLASH,
+        TokenKind.BSLASHBAR,
+        TokenKind.RBRACE,
+    ):
+        return True
+    if tok.kind == TokenKind.DEL and lex_scope is not None:
+        return True
+    if tok.kind == TokenKind.IDENT:
+        entry = _lookup_symbol(str(tok.value), env, lex_scope)
+        if entry is not None and entry.kind in (
+            SymbolKind.FN,
+            SymbolKind.MF,
+            SymbolKind.DF,
+        ):
+            return True
+    if tok.kind == TokenKind.RBKT:
+        lbkt = _find_matching_open(tokens, hi - 1)
+        if lbkt - 1 >= lo and (
+            tokens[lbkt - 1].kind == TokenKind.OP
+            or tokens[lbkt - 1].kind in _SLASH_KINDS
+        ):
+            return True
+    # Array E1 immediately preceded by a dyadic operator (∘, ⍤, ⍣): e.g. `% J 2`, `+/ J@: 1`
+    if tok.kind != TokenKind.RPAR:
+        e1_s = _find_e1_start(tokens, lo, hi)
+        if (
+            e1_s is not None
+            and e1_s - 1 >= lo
+            and tokens[e1_s - 1].kind in _ARRAY_RIGHT_DYADIC_OPS
+        ):
+            return True
+    return False
+
+
+def _eval_axis_spec(
+    tokens: List[Token],
+    lbkt: int,
+    rbkt: int,
+    env: Env,
+    lex_scope: Optional[LexicalScope],
+) -> AplValue:
+    if lbkt + 1 >= rbkt:
+        raise AplSyntaxError("empty axis specifier '[]'")
+    segs = _split_top_level_semis(tokens, lbkt + 1, rbkt)
+    if len(segs) != 1:
+        raise AplSyntaxError("axis specifier cannot contain ';'")
+    axis_val, _ = _eval_slice_in_scope(tokens, lbkt + 1, rbkt, env, lex_scope)
+    if not isinstance(axis_val, AplValue):
+        raise AplValueError("axis specifier returned no value")
+    return axis_val
+
+
+def _parse_derived_fn(
+    tokens: List[Token],
+    lo: int,
+    hi: int,
+    env: Env,
+    lex_scope: Optional[LexicalScope],
+    *,
+    pre_eval: Optional[Tuple[int, Any]] = None,
+) -> Optional[Tuple[int, AplCallable]]:
+    """Parse the longest derived function ending at `hi` (exclusive) within tokens[lo:hi].
+
+    Enforces left-to-right operator associativity (long left scope, short right scope)
+    and never double-evaluates parenthesized sub-expressions.
+    """
+    if hi <= lo:
+        return None
+
+    r_start: int
+    r_obj: Any
+
+    if pre_eval is not None:
+        r_start, r_obj = pre_eval
+    else:
+        tok = tokens[hi - 1]
+
+        # Monadic operator: commute / selfie / constant (`⍨` / `~@:`)
+        if tok.kind == TokenKind.COMMUTE:
+            left_fn = _parse_derived_fn(tokens, lo, hi - 1, env, lex_scope)
+            if left_fn is not None:
+                return left_fn[0], CommuteFunc(left_fn[1])
+            e1_s = _find_e1_start(tokens, lo, hi - 1)
+            if e1_s is not None and _can_end_e1(tokens, hi - 2, lo, env, lex_scope):
+                val, _ = _eval_slice_in_scope(tokens, e1_s, hi - 1, env, lex_scope)
+                if isinstance(val, AplCallable):
+                    return e1_s, CommuteFunc(val)
+                if isinstance(val, AplValue):
+                    return e1_s, ConstantFunc(val)
+            raise AplSyntaxError("commute operator (~@:) requires left operand")
+
+        # Monadic operator: reduce / scan (`/`, `⌿`, `\`, `⍀`), with optional `[axis]`
+        slash_idx: Optional[int] = None
+        slash_axis_bounds: Optional[Tuple[int, int]] = None
+        if tok.kind in _SLASH_KINDS:
+            slash_idx = hi - 1
+        elif tok.kind == TokenKind.RBKT:
+            lbkt = _find_matching_open(tokens, hi - 1)
+            if lbkt - 1 >= lo and tokens[lbkt - 1].kind in _SLASH_KINDS:
+                slash_idx = lbkt - 1
+                slash_axis_bounds = (lbkt, hi - 1)
+
+        if slash_idx is not None:
+            if slash_idx <= lo:
+                return None
+            # Reject plain array left operand (compress/expand) without evaluating it
+            prev_tok = tokens[slash_idx - 1]
+            if prev_tok.kind != TokenKind.RPAR:
+                is_plain_array = (
+                    prev_tok.kind
+                    in (TokenKind.VALUE, TokenKind.QVAR, TokenKind.QUAD, TokenKind.QQUAD)
+                    or (
+                        prev_tok.kind == TokenKind.IDENT
+                        and (
+                            (ent := _lookup_symbol(str(prev_tok.value), env, lex_scope))
+                            is None
+                            or ent.kind in (SymbolKind.LV, SymbolKind.NF, SymbolKind.LBL)
+                        )
+                    )
+                    or (
+                        prev_tok.kind == TokenKind.RBKT
+                        and (lb := _find_matching_open(tokens, slash_idx - 1)) - 1 >= lo
+                        and tokens[lb - 1].kind != TokenKind.OP
+                        and tokens[lb - 1].kind not in _SLASH_KINDS
+                    )
+                )
+                if is_plain_array:
+                    e1_s = _find_e1_start(tokens, lo, slash_idx)
+                    if not (
+                        e1_s is not None
+                        and e1_s - 1 >= lo
+                        and tokens[e1_s - 1].kind in _ARRAY_RIGHT_DYADIC_OPS
+                    ):
+                        return None
+
+            axis_val: Optional[AplValue] = None
+            if slash_axis_bounds is not None:
+                axis_val = _eval_axis_spec(
+                    tokens, slash_axis_bounds[0], slash_axis_bounds[1], env, lex_scope
+                )
+            left_fn = _parse_derived_fn(tokens, lo, slash_idx, env, lex_scope)
+            if left_fn is None:
+                return None
+            op_kind = tokens[slash_idx].kind
+            is_slash = op_kind in (TokenKind.SLASH, TokenKind.SLASHBAR)
+            default_axis = (
+                0 if op_kind in (TokenKind.SLASHBAR, TokenKind.BSLASHBAR) else -1
+            )
+            derived: AplCallable = (
+                DerivedReduce(left_fn[1], axis_val=axis_val, default_axis=default_axis)
+                if is_slash
+                else DerivedScan(left_fn[1], axis_val=axis_val, default_axis=default_axis)
+            )
+            return left_fn[0], derived
+
+        # Simple F_atom or short array E1 right operand
+        if tok.kind == TokenKind.OP:
+            r_start = hi - 1
+            r_obj = PrimitiveFunc(str(tok.value))
+        elif tok.kind == TokenKind.RBKT:
+            lbkt = _find_matching_open(tokens, hi - 1)
+            if lbkt - 1 >= lo and tokens[lbkt - 1].kind == TokenKind.OP:
+                axis_val = _eval_axis_spec(tokens, lbkt, hi - 1, env, lex_scope)
+                r_start = lbkt - 1
+                r_obj = PrimitiveFunc(str(tokens[lbkt - 1].value), axis_val=axis_val)
+            else:
+                # Could be an indexed array `a[i]` as right operand of ∘/⍤/⍣
+                e1_s = _find_e1_start(tokens, lo, hi)
+                if (
+                    e1_s is None
+                    or e1_s - 1 < lo
+                    or tokens[e1_s - 1].kind not in _ARRAY_RIGHT_DYADIC_OPS
+                ):
+                    return None
+                r_obj, _ = _eval_slice_in_scope(tokens, e1_s, hi, env, lex_scope)
+                r_start = e1_s
+        elif tok.kind == TokenKind.RBRACE:
+            lbrace = _find_matching_open(tokens, hi - 1)
+            if lbrace < lo:
+                raise AplSyntaxError("unmatched '}'")
+            r_start = lbrace
+            r_obj = Dfn(
+                body_tokens=tokens[lbrace + 1 : hi - 1],
+                captured_scope=lex_scope,
+            )
+        elif tok.kind == TokenKind.DEL and lex_scope is not None:
+            self_entry = lex_scope.lookup("∇")
+            if self_entry is None or not isinstance(self_entry.value, AplCallable):
+                return None
+            r_start = hi - 1
+            r_obj = self_entry.value
+        elif tok.kind == TokenKind.IDENT:
+            name = str(tok.value)
+            entry = _lookup_symbol(name, env, lex_scope)
+            if entry is not None and entry.kind == SymbolKind.FN:
+                assert isinstance(entry.value, AplCallable)
+                r_start = hi - 1
+                r_obj = entry.value
+            elif entry is not None and entry.kind in (SymbolKind.MF, SymbolKind.DF):
+                assert isinstance(entry.value, (TradFunc, PyFunc))
+                r_start = hi - 1
+                r_obj = TradFuncAdapter(entry.value)
+            else:
+                # Variable / NF / LBL: only valid here as right operand of ∘/⍤/⍣
+                if (
+                    hi - 2 < lo
+                    or tokens[hi - 2].kind not in _ARRAY_RIGHT_DYADIC_OPS
+                ):
+                    return None
+                r_obj, _ = _eval_slice_in_scope(tokens, hi - 1, hi, env, lex_scope)
+                r_start = hi - 1
+        elif tok.kind == TokenKind.RPAR:
+            lpar = _find_matching_open(tokens, hi - 1)
+            if lpar < lo:
+                raise AplSyntaxError("unmatched ')'")
+            if lpar + 1 == hi - 1:
+                raise AplSyntaxError("empty parentheses")
+            r_obj, _ = _eval_slice_in_scope(tokens, lpar + 1, hi - 1, env, lex_scope)
+            r_start = lpar
+        else:
+            # VALUE / QVAR / QUAD / QQUAD: only valid as right operand of ∘/⍤/⍣
+            e1_s = _find_e1_start(tokens, lo, hi)
+            if (
+                e1_s is None
+                or e1_s - 1 < lo
+                or tokens[e1_s - 1].kind not in _ARRAY_RIGHT_DYADIC_OPS
+            ):
+                return None
+            r_obj, _ = _eval_slice_in_scope(tokens, e1_s, hi, env, lex_scope)
+            r_start = e1_s
+
+    # Step B: check for a dyadic operator immediately to the left of r_start
+    if r_start - 1 >= lo and tokens[r_start - 1].kind in _DYADIC_OPERATORS:
+        dop_idx = r_start - 1
+        dop_kind = tokens[dop_idx].kind
+
+        if dop_kind == TokenKind.DOT:
+            if not isinstance(r_obj, AplCallable):
+                raise AplSyntaxError("right operand of '.' must be a function")
+            if dop_idx - 1 < lo:
+                raise AplSyntaxError("incomplete product operator '.'")
+            if tokens[dop_idx - 1].kind == TokenKind.JOT:
+                return dop_idx - 1, DerivedOuter(r_obj)
+            left_fn = _parse_derived_fn(tokens, lo, dop_idx, env, lex_scope)
+            if left_fn is None:
+                raise AplSyntaxError("left operand of '.' must be a function")
+            return left_fn[0], DerivedInner(left_fn[1], r_obj)
+
+        if dop_kind == TokenKind.JOT:
+            if isinstance(r_obj, AplValue):
+                left_fn = _parse_derived_fn(tokens, lo, dop_idx, env, lex_scope)
+                if left_fn is None:
+                    raise AplSyntaxError(
+                        "left operand of bind (J / ∘) must be a function"
+                    )
+                return left_fn[0], BindFunc(left_fn[1], right_val=r_obj)
+            if not isinstance(r_obj, AplCallable):
+                raise AplSyntaxError("invalid right operand for bind/beside (J / ∘)")
+
+            # Right operand is a function: left operand may be a function (beside) or array (bind)
+            if dop_idx - 1 >= lo and tokens[dop_idx - 1].kind == TokenKind.RPAR:
+                lpar = _find_matching_open(tokens, dop_idx - 1)
+                if lpar < lo:
+                    raise AplSyntaxError("unmatched ')'")
+                l_obj, _ = _eval_slice_in_scope(
+                    tokens, lpar + 1, dop_idx - 1, env, lex_scope
+                )
+                if isinstance(l_obj, AplCallable) or (
+                    isinstance(l_obj, AplValue)
+                    and lpar - 1 >= lo
+                    and tokens[lpar - 1].kind in _ARRAY_RIGHT_DYADIC_OPS
+                ):
+                    left_fn = _parse_derived_fn(
+                        tokens, lo, dop_idx, env, lex_scope, pre_eval=(lpar, l_obj)
+                    )
+                    assert left_fn is not None
+                    return left_fn[0], BesideFunc(left_fn[1], r_obj)
+                if isinstance(l_obj, AplValue):
+                    return lpar, BindFunc(r_obj, left_val=l_obj)
+                raise AplSyntaxError("invalid left operand for bind/beside (J / ∘)")
+
+            left_fn = _parse_derived_fn(tokens, lo, dop_idx, env, lex_scope)
+            if left_fn is not None:
+                return left_fn[0], BesideFunc(left_fn[1], r_obj)
+            e1_s = _find_e1_start(tokens, lo, dop_idx)
+            if e1_s is None:
+                raise AplSyntaxError("missing left operand for bind/beside (J / ∘)")
+            l_val, _ = _eval_slice_in_scope(tokens, e1_s, dop_idx, env, lex_scope)
+            if not isinstance(l_val, AplValue):
+                raise AplSyntaxError("invalid left operand for bind (J / ∘)")
+            return e1_s, BindFunc(r_obj, left_val=l_val)
+
+        if dop_kind == TokenKind.RANK:
+            left_fn = _parse_derived_fn(tokens, lo, dop_idx, env, lex_scope)
+            if left_fn is None:
+                raise AplSyntaxError("left operand of rank (J@: / ⍤) must be a function")
+            if isinstance(r_obj, AplValue):
+                return left_fn[0], RankFunc(left_fn[1], r_obj)
+            if isinstance(r_obj, AplCallable):
+                return left_fn[0], AtopTrain(left_fn[1], r_obj)
+            raise AplSyntaxError("invalid right operand for rank (J@: / ⍤)")
+
+        if dop_kind == TokenKind.POWER:
+            left_fn = _parse_derived_fn(tokens, lo, dop_idx, env, lex_scope)
+            if left_fn is None:
+                raise AplSyntaxError("left operand of power (*@: / ⍣) must be a function")
+            if isinstance(r_obj, (AplValue, AplCallable)):
+                return left_fn[0], PowerFunc(left_fn[1], r_obj)
+            raise AplSyntaxError("invalid right operand for power (*@: / ⍣)")
+
+    if isinstance(r_obj, AplCallable):
+        return r_start, r_obj
+    return None
+
+
+def _eval_fn_or_train(
+    tokens: List[Token],
+    lo: int,
+    hi: int,
+    env: Env,
+    lex_scope: Optional[LexicalScope],
+    *,
+    pre_eval: Optional[Tuple[int, Any]] = None,
+) -> Tuple[AplCallable, bool]:
+    """Evaluate a standalone function, derived operator, tacit train, or fn assignment."""
+    first = _parse_derived_fn(tokens, lo, hi, env, lex_scope, pre_eval=pre_eval)
+    if first is None:
+        raise AplSyntaxError("invalid function expression")
+
+    i, first_fn = first
+    terms_rtl: List[AplCallable | AplValue] = [first_fn]
+    last_was_assign = False
+
+    while i > lo:
+        tok = tokens[i - 1]
+
+        if tok.kind == TokenKind.ASSIGN:
+            if i - 2 < lo or tokens[i - 2].kind != TokenKind.IDENT:
+                raise AplSyntaxError("function assignment target must be an identifier")
+            fn_val = build_train(list(reversed(terms_rtl)))
+            _assign_symbol(str(tokens[i - 2].value), fn_val, env, lex_scope)
+            terms_rtl = [fn_val]
+            i -= 2
+            last_was_assign = True
+            continue
+
+        if tok.kind == TokenKind.RPAR:
+            lpar = _find_matching_open(tokens, i - 1)
+            if lpar < lo:
+                raise AplSyntaxError("unmatched ')'")
+            if lpar + 1 == i - 1:
+                raise AplSyntaxError("empty parentheses")
+            inner_obj, _ = _eval_slice_in_scope(tokens, lpar + 1, i - 1, env, lex_scope)
+            derived = _parse_derived_fn(
+                tokens, lo, i, env, lex_scope, pre_eval=(lpar, inner_obj)
+            )
+            if derived is not None:
+                i, fn_tine = derived
+                terms_rtl.append(fn_tine)
+            elif isinstance(inner_obj, AplValue):
+                i = lpar
+                terms_rtl.append(inner_obj)
+            else:
+                raise AplSyntaxError("invalid tine in function train")
+            last_was_assign = False
+            continue
+
+        derived = _parse_derived_fn(tokens, lo, i, env, lex_scope)
+        if derived is not None:
+            i, fn_tine = derived
+            terms_rtl.append(fn_tine)
+            last_was_assign = False
+            continue
+
+        e1_s = _find_e1_start(tokens, lo, i)
+        if e1_s is not None:
+            val_tine, _ = _eval_slice_in_scope(tokens, e1_s, i, env, lex_scope)
+            if isinstance(val_tine, AplValue):
+                i = e1_s
+                terms_rtl.append(val_tine)
+                last_was_assign = False
+                continue
+
+        raise AplSyntaxError(f"unexpected token {tok.value!r} in function expression")
+
+    return build_train(list(reversed(terms_rtl))), last_was_assign
+
+
+# ---------------------------------------------------------------------------
 # Explicit ExprMachine tasks (zero Python recursion for nested exprs & TradFuncs)
 # ---------------------------------------------------------------------------
 
@@ -836,6 +1305,13 @@ class ExprMachine:
         if task.stage == "START":
             if task.lo >= task.hi:
                 raise AplSyntaxError("empty expression")
+            if _starts_function_mode(tokens, task.lo, task.hi, env, self.lex_scope):
+                fn_val, last_was_assign = _eval_fn_or_train(
+                    tokens, task.lo, task.hi, env, self.lex_scope
+                )
+                self.stack.pop()
+                self.delivered = (fn_val, last_was_assign)
+                return None
             task.stage = "AFTER_RHS_E1"
             self.stack.append(_E1Task(tokens=tokens, lo=task.lo, hi=task.hi))
             return None
@@ -843,6 +1319,22 @@ class ExprMachine:
         if task.stage == "AFTER_RHS_E1":
             new_i, val = self.delivered
             self.delivered = None
+            if isinstance(val, AplCallable) or (
+                isinstance(val, AplValue)
+                and new_i - 1 >= task.lo
+                and tokens[new_i - 1].kind in _ARRAY_RIGHT_DYADIC_OPS
+            ):
+                fn_val, last_was_assign = _eval_fn_or_train(
+                    tokens,
+                    task.lo,
+                    task.hi,
+                    env,
+                    self.lex_scope,
+                    pre_eval=(new_i, val),
+                )
+                self.stack.pop()
+                self.delivered = (fn_val, last_was_assign)
+                return None
             task.i = new_i
             task.val = val
             task.last_was_assign = False
@@ -928,10 +1420,22 @@ class ExprMachine:
             task.pending = None
             op_tok = tokens[op_idx]
             assert task.val is not None
-            if op_tok.kind in (TokenKind.SLASH, TokenKind.BSLASH):
+            if op_tok.kind in _SLASH_KINDS:
                 self._dispatch_slash_or_bslash(task, op_tok.kind, op_idx, axis_val, env)
                 return None
             if op_tok.kind == TokenKind.OP:
+                if op_idx - 1 >= task.lo and tokens[op_idx - 1].kind in _DYADIC_OPERATORS:
+                    derived = _parse_derived_fn(
+                        tokens,
+                        task.lo,
+                        task.i,
+                        env,
+                        self.lex_scope,
+                        pre_eval=(op_idx, PrimitiveFunc(str(op_tok.value), axis_val=axis_val)),
+                    )
+                    if derived is not None:
+                        self._apply_callable_in_slice(task, derived[0], derived[1], env)
+                        return None
                 self._dispatch_op(task, str(op_tok.value), op_idx, axis_val, env)
                 return None
             raise AplSyntaxError(
@@ -941,8 +1445,8 @@ class ExprMachine:
         elif task.stage == "AFTER_OP_LHS":
             new_i, lhs = self.delivered
             self.delivered = None
-            if lhs is None:
-                raise AplValueError("left operand returned no value")
+            if not isinstance(lhs, AplValue):
+                raise AplSyntaxError("left operand must be an array value")
             apply_fn = task.pending
             task.pending = None
             task.val = apply_fn(lhs)
@@ -1066,64 +1570,87 @@ class ExprMachine:
                     continue
                 raise AplSyntaxError(f"invalid assignment target at column {target.pos}")
 
-            # 1b. Inline Dfn applied to RHS value: `(@{ ... } val` or `lhs (@{ ... } val`
-            if tok.kind == TokenKind.RBRACE:
-                if not isinstance(task.val, AplValue):
-                    raise AplSyntaxError("dfn expects array right operand")
-                lbrace_idx = _find_matching_open(tokens, task.i - 1)
-                if lbrace_idx < task.lo:
-                    raise AplSyntaxError("unmatched '}'")
-                dfn = Dfn(
-                    body_tokens=tokens[lbrace_idx + 1 : task.i - 1],
-                    captured_scope=self.lex_scope,
+            # 1b. Commute / selfie operator (`~@:` / `⍨`) applied to RHS value
+            if tok.kind == TokenKind.COMMUTE:
+                derived = _parse_derived_fn(tokens, task.lo, task.i, env, self.lex_scope)
+                if derived is None:
+                    raise AplSyntaxError("invalid commute (~@:) expression")
+                self._apply_callable_in_slice(task, derived[0], derived[1], env)
+                if task.stage != "LOOP":
+                    return None
+                continue
+
+            # 1c. Parenthesized function / train OR parenthesized right operand of ∘/⍤/⍣
+            if tok.kind == TokenKind.RPAR:
+                lpar_idx = _find_matching_open(tokens, task.i - 1)
+                if lpar_idx < task.lo:
+                    raise AplSyntaxError("unmatched ')'")
+                if lpar_idx + 1 == task.i - 1:
+                    raise AplSyntaxError("empty parentheses")
+                inner_obj, _ = _eval_slice_in_scope(
+                    tokens, lpar_idx + 1, task.i - 1, env, self.lex_scope
                 )
-                if _can_end_e1(tokens, lbrace_idx - 1, task.lo, env, self.lex_scope):
-                    task.pending = (dfn, task.val)
-                    task.stage = "AFTER_DF_LHS"
-                    self.stack.append(_E1Task(tokens=tokens, lo=task.lo, hi=lbrace_idx))
+                derived = _parse_derived_fn(
+                    tokens,
+                    task.lo,
+                    task.i,
+                    env,
+                    self.lex_scope,
+                    pre_eval=(lpar_idx, inner_obj),
+                )
+                if derived is None:
+                    raise AplSyntaxError(
+                        f"unexpected expression before operand at column {tok.pos}"
+                    )
+                self._apply_callable_in_slice(task, derived[0], derived[1], env)
+                if task.stage != "LOOP":
                     return None
-                task.val = dfn.call(env, None, task.val)
-                task.i = lbrace_idx
-                task.last_was_assign = False
                 continue
 
-            # 1c. Self-recursion inside a dfn (`G` / `∇`)
+            # 1d. Inline Dfn (possibly right operand of ∘/⍤/⍣/.) applied to RHS value
+            if tok.kind == TokenKind.RBRACE:
+                derived = _parse_derived_fn(tokens, task.lo, task.i, env, self.lex_scope)
+                if derived is None:
+                    raise AplSyntaxError("invalid dfn expression")
+                self._apply_callable_in_slice(task, derived[0], derived[1], env)
+                if task.stage != "LOOP":
+                    return None
+                continue
+
+            # 1e. Self-recursion inside a dfn (`G` / `∇`)
             if tok.kind == TokenKind.DEL and self.lex_scope is not None:
-                self_entry = self.lex_scope.lookup("∇")
-                if self_entry is None or not isinstance(self_entry.value, AplCallable):
+                derived = _parse_derived_fn(tokens, task.lo, task.i, env, self.lex_scope)
+                if derived is None:
                     raise AplSyntaxError("del self-reference only valid inside a dfn")
-                if not isinstance(task.val, AplValue):
-                    raise AplSyntaxError("self-recursive dfn expects array right operand")
-                fn_obj = self_entry.value
-                if _can_end_e1(tokens, task.i - 2, task.lo, env, self.lex_scope):
-                    task.pending = (fn_obj, task.val)
-                    task.stage = "AFTER_DF_LHS"
-                    self.stack.append(_E1Task(tokens=tokens, lo=task.lo, hi=task.i - 1))
+                self._apply_callable_in_slice(task, derived[0], derived[1], env)
+                if task.stage != "LOOP":
                     return None
-                task.val = fn_obj.call(env, None, task.val)
-                task.i -= 1
-                task.last_was_assign = False
                 continue
 
-            # 2. Live identifier lookup (MF, DF, or ambivalent FN)
+            # 2. Live identifier lookup (MF, DF, ambivalent FN, or right operand of ∘/⍤/⍣/.)
             if tok.kind == TokenKind.IDENT:
+                if (
+                    task.i - 2 >= task.lo
+                    and tokens[task.i - 2].kind in _DYADIC_OPERATORS
+                ):
+                    derived = _parse_derived_fn(
+                        tokens, task.lo, task.i, env, self.lex_scope
+                    )
+                    if derived is not None:
+                        self._apply_callable_in_slice(task, derived[0], derived[1], env)
+                        if task.stage != "LOOP":
+                            return None
+                        continue
+
                 name = str(tok.value)
                 entry = _lookup_symbol(name, env, self.lex_scope)
                 if entry is None:
                     raise AplValueError(f"undefined symbol '{name}'")
                 if entry.kind == SymbolKind.FN:
                     assert isinstance(entry.value, AplCallable)
-                    if not isinstance(task.val, AplValue):
-                        raise AplSyntaxError(f"function '{name}' expects array right operand")
-                    fn_obj = entry.value
-                    if _can_end_e1(tokens, task.i - 2, task.lo, env, self.lex_scope):
-                        task.pending = (fn_obj, task.val)
-                        task.stage = "AFTER_DF_LHS"
-                        self.stack.append(_E1Task(tokens=tokens, lo=task.lo, hi=task.i - 1))
+                    self._apply_callable_in_slice(task, task.i - 1, entry.value, env)
+                    if task.stage != "LOOP":
                         return None
-                    task.val = fn_obj.call(env, None, task.val)
-                    task.i -= 1
-                    task.last_was_assign = False
                     continue
                 if entry.kind == SymbolKind.MF:
                     fn_obj = entry.value
@@ -1163,11 +1690,31 @@ class ExprMachine:
                     return None
                 raise AplDomainError(f"invalid quad function valence for L{qname}")
 
-            # 4. Axis specifier `[k]`
+            # 4. Axis specifier `[k]` OR indexed array right operand `a[i]` of ∘/⍤/⍣
             if tok.kind == TokenKind.RBKT:
                 lbkt_idx = _find_matching_open(tokens, task.i - 1)
                 if lbkt_idx - 1 < task.lo:
                     raise AplSyntaxError("misplaced axis specifier '[...]'")
+                if (
+                    tokens[lbkt_idx - 1].kind != TokenKind.OP
+                    and tokens[lbkt_idx - 1].kind not in _SLASH_KINDS
+                ):
+                    e1_s = _find_e1_start(tokens, task.lo, task.i)
+                    if (
+                        e1_s is not None
+                        and e1_s - 1 >= task.lo
+                        and tokens[e1_s - 1].kind in _ARRAY_RIGHT_DYADIC_OPS
+                    ):
+                        derived = _parse_derived_fn(
+                            tokens, task.lo, task.i, env, self.lex_scope
+                        )
+                        if derived is not None:
+                            self._apply_callable_in_slice(
+                                task, derived[0], derived[1], env
+                            )
+                            if task.stage != "LOOP":
+                                return None
+                            continue
                 if lbkt_idx + 1 >= task.i - 1:
                     raise AplSyntaxError("empty axis specifier '[]'")
                 segs = _split_top_level_semis(tokens, lbkt_idx + 1, task.i - 1)
@@ -1179,27 +1726,78 @@ class ExprMachine:
                 return None
 
             # 5. Slash / backslash operators
-            if tok.kind in (
-                TokenKind.SLASH,
-                TokenKind.SLASHBAR,
-                TokenKind.BSLASH,
-                TokenKind.BSLASHBAR,
-            ):
+            if tok.kind in _SLASH_KINDS:
                 self._dispatch_slash_or_bslash(task, tok.kind, task.i - 1, None, env)
                 if task.stage != "LOOP":
                     return None
                 continue
 
-            # 6. Primitive operator / inner / outer product
+            # 6. Primitive operator (or right operand of ./∘/⍤/⍣)
             if tok.kind == TokenKind.OP:
+                if (
+                    task.i - 2 >= task.lo
+                    and tokens[task.i - 2].kind in _DYADIC_OPERATORS
+                ):
+                    derived = _parse_derived_fn(
+                        tokens, task.lo, task.i, env, self.lex_scope
+                    )
+                    if derived is not None:
+                        self._apply_callable_in_slice(task, derived[0], derived[1], env)
+                        if task.stage != "LOOP":
+                            return None
+                        continue
                 self._dispatch_op(task, str(tok.value), task.i - 1, None, env)
                 if task.stage != "LOOP":
                     return None
                 continue
 
+            # 7. Array literal / quad var right operand of ∘/⍤/⍣ (e.g., `+/ J@: 1 m`, `% J 2 x`)
+            if tok.kind in (
+                TokenKind.VALUE,
+                TokenKind.QVAR,
+                TokenKind.QUAD,
+                TokenKind.QQUAD,
+            ):
+                if (
+                    task.i - 2 >= task.lo
+                    and tokens[task.i - 2].kind in _ARRAY_RIGHT_DYADIC_OPS
+                ):
+                    derived = _parse_derived_fn(
+                        tokens, task.lo, task.i, env, self.lex_scope
+                    )
+                    if derived is not None:
+                        self._apply_callable_in_slice(task, derived[0], derived[1], env)
+                        if task.stage != "LOOP":
+                            return None
+                        continue
+
             raise AplSyntaxError(f"unexpected token {tok.value!r} at column {tok.pos}")
 
         return None
+
+    def _apply_callable_in_slice(
+        self,
+        task: _SliceTask,
+        fn_start: int,
+        fn_obj: AplCallable,
+        env: Env,
+        *,
+        allow_dyadic: bool = True,
+    ) -> None:
+        """Apply `fn_obj` starting at `fn_start` to `task.val` (dyadic if LHS e1 exists)."""
+        if not isinstance(task.val, AplValue):
+            raise AplSyntaxError("function expects array right operand")
+        if allow_dyadic and _can_end_e1(
+            task.tokens, fn_start - 1, task.lo, env, self.lex_scope
+        ):
+            task.pending = (fn_obj, task.val)
+            task.stage = "AFTER_DF_LHS"
+            self.stack.append(_E1Task(tokens=task.tokens, lo=task.lo, hi=fn_start))
+            return
+        task.val = fn_obj.call(env, None, task.val)
+        task.i = fn_start
+        task.last_was_assign = False
+        task.stage = "LOOP"
 
     def _dispatch_slash_or_bslash(
         self,
@@ -1215,28 +1813,78 @@ class ExprMachine:
         is_slash = op_kind in (TokenKind.SLASH, TokenKind.SLASHBAR)
         default_axis = 0 if op_kind in (TokenKind.SLASHBAR, TokenKind.BSLASHBAR) else -1
 
-        if op_idx - 1 >= task.lo and tokens[op_idx - 1].kind == TokenKind.OP:
-            fn_sym = str(tokens[op_idx - 1].value)
-            if fn_sym not in SCALAR_DYADIC_OPS:
+        # Handle parenthesized left operand once (could be compress mask OR derived fn)
+        if op_idx - 1 >= task.lo and tokens[op_idx - 1].kind == TokenKind.RPAR:
+            lpar = _find_matching_open(tokens, op_idx - 1)
+            if lpar < task.lo:
+                raise AplSyntaxError("unmatched ')'")
+            if lpar + 1 == op_idx - 1:
+                raise AplSyntaxError("empty parentheses")
+            obj, _ = _eval_slice_in_scope(
+                tokens, lpar + 1, op_idx - 1, env, self.lex_scope
+            )
+            if isinstance(obj, AplValue) and not (
+                lpar - 1 >= task.lo
+                and tokens[lpar - 1].kind in _ARRAY_RIGHT_DYADIC_OPS
+            ):
+                if is_slash:
+                    task.val = apply_compress(
+                        obj, rhs, axis_val=axis_val, default_axis=default_axis, env=env
+                    )
+                else:
+                    task.val = apply_expand(
+                        obj, rhs, axis_val=axis_val, default_axis=default_axis, env=env
+                    )
+                task.i = lpar
+                task.last_was_assign = False
+                task.stage = "LOOP"
+                return
+            left_fn = _parse_derived_fn(
+                tokens, task.lo, op_idx, env, self.lex_scope, pre_eval=(lpar, obj)
+            )
+            if left_fn is None:
                 raise AplSyntaxError(
-                    f"operator {tokens[op_idx].value!r} requires scalar dyadic primitive, got {fn_sym!r}"
+                    f"invalid left operand for {tokens[op_idx].value!r}"
                 )
-            if is_slash:
-                task.val = apply_reduce(fn_sym, rhs, axis_val=axis_val, default_axis=default_axis, env=env)
-            else:
-                task.val = apply_scan(fn_sym, rhs, axis_val=axis_val, default_axis=default_axis, env=env)
-            task.i = op_idx - 1
-            task.last_was_assign = False
-            task.stage = "LOOP"
+            derived: AplCallable = (
+                DerivedReduce(left_fn[1], axis_val=axis_val, default_axis=default_axis)
+                if is_slash
+                else DerivedScan(left_fn[1], axis_val=axis_val, default_axis=default_axis)
+            )
+            self._apply_callable_in_slice(
+                task, left_fn[0], derived, env, allow_dyadic=is_slash
+            )
             return
+
+        # Check if left operand is a function / derived function (reduction or scan)
+        if op_idx - 1 >= task.lo:
+            left_fn = _parse_derived_fn(tokens, task.lo, op_idx, env, self.lex_scope)
+            if left_fn is not None:
+                derived = (
+                    DerivedReduce(
+                        left_fn[1], axis_val=axis_val, default_axis=default_axis
+                    )
+                    if is_slash
+                    else DerivedScan(
+                        left_fn[1], axis_val=axis_val, default_axis=default_axis
+                    )
+                )
+                self._apply_callable_in_slice(
+                    task, left_fn[0], derived, env, allow_dyadic=is_slash
+                )
+                return
 
         if not _can_end_e1(tokens, op_idx - 1, task.lo, env, self.lex_scope):
             raise AplSyntaxError(f"missing left operand for {tokens[op_idx].value!r}")
 
         def _apply(lhs: AplValue) -> AplValue:
             if is_slash:
-                return apply_compress(lhs, rhs, axis_val=axis_val, default_axis=default_axis, env=env)
-            return apply_expand(lhs, rhs, axis_val=axis_val, default_axis=default_axis, env=env)
+                return apply_compress(
+                    lhs, rhs, axis_val=axis_val, default_axis=default_axis, env=env
+                )
+            return apply_expand(
+                lhs, rhs, axis_val=axis_val, default_axis=default_axis, env=env
+            )
 
         task.pending = _apply
         task.stage = "AFTER_OP_LHS"
