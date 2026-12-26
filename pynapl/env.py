@@ -33,7 +33,56 @@ class SymbolKind(Enum):
     NF = "NF"    # Niladic function
     MF = "MF"    # Monadic function
     DF = "DF"    # Dyadic function
+    FN = "FN"    # Ambivalent first-class callable (Dfn, derived operator, train)
     LBL = "LBL"  # Locked label value
+
+
+class AplCallable:
+    """Base class for first-class ambivalent APL callables (Dfn, operators, trains).
+
+    Stored cleanly outside the dynamic TradFunc Frame stack.
+    """
+
+    def call(
+        self, env: Env, lhs: Optional[AplValue], rhs: AplValue
+    ) -> Any:
+        raise NotImplementedError
+
+
+@dataclass
+class LexicalScope:
+    """Lexical closure scope chain for dfns (completely separate from dynamic TradFunc Frames)."""
+
+    parent: Optional[LexicalScope] = None
+    bindings: Dict[str, SymEntry] = field(default_factory=dict)
+
+    def lookup(self, name: str) -> Optional[SymEntry]:
+        scope: Optional[LexicalScope] = self
+        while scope is not None:
+            entry = scope.bindings.get(name)
+            if entry is not None:
+                return entry
+            scope = scope.parent
+        return None
+
+    def set_local(self, name: str, entry: SymEntry) -> None:
+        self.bindings[name] = entry
+
+
+@dataclass
+class Dfn(AplCallable):
+    """Lexical anonymous APL function (`(@{ ... }` / `{ ... }`)."""
+
+    body_tokens: List[Any]
+    captured_scope: Optional[LexicalScope] = None
+    source: str = ""
+
+    def call(
+        self, env: Env, lhs: Optional[AplValue], rhs: AplValue
+    ) -> Any:
+        from .evaluator import eval_dfn
+
+        return eval_dfn(self, env, lhs, rhs)
 
 
 @dataclass
@@ -92,7 +141,7 @@ class PyFunc:
 @dataclass
 class SymEntry:
     kind: SymbolKind
-    value: AplValue | TradFunc | PyFunc | None
+    value: AplValue | TradFunc | PyFunc | AplCallable | None
 
 
 _MISSING: object = object()
@@ -128,11 +177,18 @@ class SymbolTable:
             SymbolKind.NF,
             SymbolKind.MF,
             SymbolKind.DF,
+            SymbolKind.FN,
         ):
             raise AplSyntaxError(f"cannot assign variable over function '{name}'")
         if existing is not None and existing.kind == SymbolKind.LBL:
             raise AplSyntaxError(f"cannot assign to label '{name}'")
         self._entries[name] = SymEntry(SymbolKind.LV, value)
+
+    def set_callable(self, name: str, fn: AplCallable) -> None:
+        existing = self._entries.get(name)
+        if existing is not None and existing.kind == SymbolKind.LBL:
+            raise AplSyntaxError(f"cannot assign to label '{name}'")
+        self._entries[name] = SymEntry(SymbolKind.FN, fn)
 
     def set_func(self, name: str, func: TradFunc | PyFunc) -> None:
         self._entries[name] = SymEntry(func.kind, func)
@@ -159,7 +215,7 @@ class SymbolTable:
         return sorted(
             k
             for k, v in self._entries.items()
-            if v.kind in (SymbolKind.NF, SymbolKind.MF, SymbolKind.DF)
+            if v.kind in (SymbolKind.NF, SymbolKind.MF, SymbolKind.DF, SymbolKind.FN)
         )
 
     def all_names(self) -> List[str]:

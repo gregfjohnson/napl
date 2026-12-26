@@ -89,9 +89,9 @@ G
             s,
             """
 G z { fac n
-}(n > 1) / big
+->(n > 1) / big
 z { 1
-}0
+->0
 big: z { n X fac n - 1
 G
             """,
@@ -109,9 +109,9 @@ G
             s,
             """
 G z { sumdown n
-}(n > 0) / rec
+->(n > 0) / rec
 z { 0
-}0
+->0
 rec: z { n + sumdown n - 1
 G
             """,
@@ -225,19 +225,19 @@ G
         with pytest.raises(AplError):
             s.execute_line(")erase inner")
 
-        # Fix `g` inside suspended scope and resume with `} 1`!
+        # Fix `g` inside suspended scope and resume with `-> 1`!
         s.execute_line("g { 2")
-        s.execute_line("} 1")
+        s.execute_line("-> 1")
 
         # Stack fully unwound and global `g` restored to 100!
         assert len(s.env.frames) == 0
         assert s.get("g") == 100.0
 
-        # Test dropping a suspended frame with bare `}` and clearing all with `)sic`
+        # Test dropping a suspended frame with bare `->` and clearing all with `)sic`
         with pytest.raises(AplImplicitError):
             s("outer 0")
         assert len(s.env.frames) == 2
-        s.execute_line("}")  # drop inner
+        s.execute_line("->")  # drop inner
         assert len(s.env.frames) == 1
         assert s.get("g") == 100.0  # inner's shadow restored
         s.execute_line(")sic")  # clear remaining outer frame

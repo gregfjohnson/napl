@@ -10,6 +10,7 @@ from typing import Any, Callable, List, Optional, TextIO, Tuple
 import numpy as np
 
 from .env import (
+    AplCallable,
     DEFAULT_IO,
     DEFAULT_PP,
     DEFAULT_PW,
@@ -163,14 +164,21 @@ class Session:
             SymbolKind.NF,
             SymbolKind.MF,
             SymbolKind.DF,
+            SymbolKind.FN,
         ):
             raise AplValueError(f"undefined function '{name}'")
-        assert isinstance(entry.value, (TradFunc, PyFunc))
-        expected = entry.value.valence
-        if len(args) != expected:
-            raise AplSyntaxError(
-                f"function '{name}' expects {expected} argument(s), got {len(args)}"
-            )
+        if isinstance(entry.value, AplCallable):
+            if len(args) not in (1, 2):
+                raise AplSyntaxError(
+                    f"function '{name}' expects 1 or 2 arguments, got {len(args)}"
+                )
+        else:
+            assert isinstance(entry.value, (TradFunc, PyFunc))
+            expected = entry.value.valence
+            if len(args) != expected:
+                raise AplSyntaxError(
+                    f"function '{name}' expects {expected} argument(s), got {len(args)}"
+                )
 
         apl_args = tuple(AplValue.from_python(a) for a in args)
         entry_depth = len(self.env.frames)
@@ -180,7 +188,9 @@ class Session:
             if not leave_suspended:
                 self.env.unwind_to(entry_depth)
             raise
-        return None if res is None else res.to_python()
+        if isinstance(res, AplValue):
+            return res.to_python()
+        return res
 
     def eval(
         self,
@@ -274,12 +284,12 @@ class Session:
             return None
 
         res = eval_tokens(tokens, self.env)
-        if print_result and res.should_print and res.value is not None:
+        if print_result and res.should_print and isinstance(res.value, AplValue):
             self.env.stdout.write(
                 format_value(res.value, pp=self.env.pp, pw=self.env.pw) + "\n"
             )
             self.env.stdout.flush()
-        return res.value
+        return res.value if isinstance(res.value, AplValue) else None
 
     def run_stream(
         self,

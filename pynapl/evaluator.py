@@ -25,7 +25,17 @@ from typing import Any, Callable, List, Optional, Tuple
 
 import numpy as np
 
-from .env import Env, Frame, PyFunc, SymbolKind, TradFunc
+from .env import (
+    AplCallable,
+    Dfn,
+    Env,
+    Frame,
+    LexicalScope,
+    PyFunc,
+    SymEntry,
+    SymbolKind,
+    TradFunc,
+)
 from .errors import (
     AplDomainError,
     AplError,
@@ -111,7 +121,7 @@ AXIS_DYADIC_OPS = frozenset({",", "⍪", "⌽", "⊖"})
 class EvalResult:
     """Result of evaluating a top-level APL statement."""
 
-    value: Optional[AplValue]
+    value: Any  # Optional[AplValue | AplCallable]
     should_print: bool
 
 
@@ -138,6 +148,12 @@ class _BranchDone:
     target_line: Optional[int]  # None = empty-vector no-op; <=0 or >N = exit frame
 
 
+@dataclass
+class _SliceDone:
+    value: Any
+    last_was_assign: bool
+
+
 # ---------------------------------------------------------------------------
 # Token helpers
 # ---------------------------------------------------------------------------
@@ -145,7 +161,12 @@ class _BranchDone:
 
 def _find_matching_open(tokens: List[Token], close_idx: int) -> int:
     close_kind = tokens[close_idx].kind
-    open_kind = TokenKind.LPAR if close_kind == TokenKind.RPAR else TokenKind.LBKT
+    open_map = {
+        TokenKind.RPAR: TokenKind.LPAR,
+        TokenKind.RBKT: TokenKind.LBKT,
+        TokenKind.RBRACE: TokenKind.LBRACE,
+    }
+    open_kind = open_map[close_kind]
     depth = 0
     for idx in range(close_idx, -1, -1):
         k = tokens[idx].kind
@@ -158,21 +179,95 @@ def _find_matching_open(tokens: List[Token], close_idx: int) -> int:
     raise AplSyntaxError("unmatched closing delimiter")
 
 
-def _split_top_level_semis(tokens: List[Token], lo: int, hi: int) -> List[Tuple[int, int]]:
+def _split_top_level(
+    tokens: List[Token], lo: int, hi: int, sep: TokenKind
+) -> List[Tuple[int, int]]:
     segments: List[Tuple[int, int]] = []
     depth = 0
     seg_start = lo
     for idx in range(lo, hi):
         k = tokens[idx].kind
-        if k in (TokenKind.LPAR, TokenKind.LBKT):
+        if k in (TokenKind.LPAR, TokenKind.LBKT, TokenKind.LBRACE):
             depth += 1
-        elif k in (TokenKind.RPAR, TokenKind.RBKT):
+        elif k in (TokenKind.RPAR, TokenKind.RBKT, TokenKind.RBRACE):
             depth -= 1
-        elif k == TokenKind.SEMI and depth == 0:
+        elif k == sep and depth == 0:
             segments.append((seg_start, idx))
             seg_start = idx + 1
     segments.append((seg_start, hi))
     return segments
+
+
+def _split_top_level_semis(tokens: List[Token], lo: int, hi: int) -> List[Tuple[int, int]]:
+    return _split_top_level(tokens, lo, hi, TokenKind.SEMI)
+
+
+def _split_top_level_diamonds(tokens: List[Token], lo: int, hi: int) -> List[Tuple[int, int]]:
+    return _split_top_level(tokens, lo, hi, TokenKind.DIAMOND)
+
+
+def _find_top_level_colon(tokens: List[Token], lo: int, hi: int) -> Optional[int]:
+    """Find first top-level ':' (dfn guard separator) outside (), [], {}."""
+    depth = 0
+    for idx in range(lo, hi):
+        k = tokens[idx].kind
+        if k in (TokenKind.LPAR, TokenKind.LBKT, TokenKind.LBRACE):
+            depth += 1
+        elif k in (TokenKind.RPAR, TokenKind.RBKT, TokenKind.RBRACE):
+            depth -= 1
+        elif k == TokenKind.COLON and depth == 0:
+            return idx
+    return None
+
+
+def _lookup_symbol(
+    name: str, env: Env, lex_scope: Optional[LexicalScope]
+) -> Optional[SymEntry]:
+    if lex_scope is not None:
+        local = lex_scope.lookup(name)
+        if local is not None:
+            return local
+    return env.symtab.get(name)
+
+
+def _assign_symbol(
+    name: str,
+    val: Any,
+    env: Env,
+    lex_scope: Optional[LexicalScope],
+) -> Any:
+    """Bind `name` to `val` (AplValue or AplCallable) in lexical scope (dfn) or live symtab.
+
+    In a dfn, `A ← default` / `⍺ ← default` only binds when called monadically;
+    if already bound (dyadic call), it is a no-op returning the existing left arg.
+    """
+    if lex_scope is not None:
+        if name in ("A", "⍺"):
+            existing = lex_scope.bindings.get("A")
+            if existing is not None:
+                return existing.value
+            entry = (
+                SymEntry(SymbolKind.FN, val)
+                if isinstance(val, AplCallable)
+                else SymEntry(SymbolKind.LV, val)
+            )
+            lex_scope.set_local("A", entry)
+            lex_scope.set_local("⍺", entry)
+            return val
+        entry = (
+            SymEntry(SymbolKind.FN, val)
+            if isinstance(val, AplCallable)
+            else SymEntry(SymbolKind.LV, val)
+        )
+        lex_scope.set_local(name, entry)
+        return val
+
+    if isinstance(val, AplCallable):
+        env.symtab.set_callable(name, val)
+    else:
+        assert isinstance(val, AplValue)
+        env.symtab.set_var(name, val)
+    return val
 
 
 # ---------------------------------------------------------------------------
@@ -466,7 +561,13 @@ def _apply_primitive_dyadic(
     raise AplDomainError(f"dyadic primitive {op!r} is not implemented")
 
 
-def _can_end_e1(tokens: List[Token], idx: int, lo: int, env: Env) -> bool:
+def _can_end_e1(
+    tokens: List[Token],
+    idx: int,
+    lo: int,
+    env: Env,
+    lex_scope: Optional[LexicalScope] = None,
+) -> bool:
     if idx < lo:
         return False
     tok = tokens[idx]
@@ -480,7 +581,7 @@ def _can_end_e1(tokens: List[Token], idx: int, lo: int, env: Env) -> bool:
     ):
         return True
     if tok.kind == TokenKind.IDENT:
-        entry = env.symtab.get(str(tok.value))
+        entry = _lookup_symbol(str(tok.value), env, lex_scope)
         if entry is None:
             return True
         return entry.kind in (SymbolKind.LV, SymbolKind.NF, SymbolKind.LBL)
@@ -497,10 +598,12 @@ class _StatementTask:
     tokens: List[Token]
     is_execute: bool = False  # True when pushed by monadic ⍎ (B@J)
     stage: str = "START"
+    diamonds: List[Tuple[int, int]] = field(default_factory=list)
+    dia_idx: int = 0
     segments: List[Tuple[int, int]] = field(default_factory=list)
     seg_idx: int = 0
     parts: List[str] = field(default_factory=list)
-    last_val: Optional[AplValue] = None
+    last_val: Any = None
 
 
 @dataclass
@@ -509,7 +612,7 @@ class _SliceTask:
     lo: int
     hi: int
     i: int = 0
-    val: Optional[AplValue] = None
+    val: Any = None
     last_was_assign: bool = False
     stage: str = "START"
     pending: Any = None
@@ -544,13 +647,16 @@ class _IndexSlotsTask:
 
 
 class ExprMachine:
-    """Explicit stack-based expression state machine stored per Frame."""
+    """Explicit stack-based expression state machine stored per Frame (or Dfn call)."""
 
-    __slots__ = ("stack", "delivered")
+    __slots__ = ("stack", "delivered", "lex_scope")
 
-    def __init__(self, root_task: Any) -> None:
+    def __init__(
+        self, root_task: Any, *, lex_scope: Optional[LexicalScope] = None
+    ) -> None:
         self.stack: List[Any] = [root_task]
         self.delivered: Any = None
+        self.lex_scope: Optional[LexicalScope] = lex_scope
 
     def receive_call_return(self, ret_val: Optional[AplValue]) -> None:
         """Deliver a returning TradFunc's result to the waiting task."""
@@ -586,11 +692,53 @@ class ExprMachine:
             else:
                 raise RuntimeError(f"unknown ExprMachine task {task!r}")
 
-        raise RuntimeError("ExprMachine stack emptied unexpectedly")
+        val, last_was_assign = self.delivered
+        self.delivered = None
+        return _SliceDone(value=val, last_was_assign=last_was_assign)
 
     # ------------------------------------------------------------------
-    # _StatementTask
+    # _StatementTask (supports top-level ⋄ / <@> diamond statement chains)
     # ------------------------------------------------------------------
+
+    def _start_diamond_clause(self, task: _StatementTask) -> Any:
+        tokens = task.tokens
+        while task.dia_idx < len(task.diamonds):
+            d_lo, d_hi = task.diamonds[task.dia_idx]
+            if d_lo >= d_hi:
+                task.dia_idx += 1
+                continue
+            # Branch statement: `->` or `-> expr`
+            if tokens[d_lo].kind == TokenKind.BRANCH:
+                if task.is_execute:
+                    raise AplSyntaxError("branch not supported inside execute (B@J)")
+                if d_lo + 1 == d_hi:
+                    self.stack.pop()
+                    return _BranchDone(target_line=0)
+                task.stage = "AFTER_BRANCH"
+                self.stack.append(_SliceTask(tokens=tokens, lo=d_lo + 1, hi=d_hi))
+                return None
+
+            task.segments = _split_top_level_semis(tokens, d_lo, d_hi)
+            if len(task.segments) == 1:
+                lo, hi = task.segments[0]
+                task.stage = "AFTER_SINGLE"
+                self.stack.append(_SliceTask(tokens=tokens, lo=lo, hi=hi))
+                return None
+
+            task.seg_idx = 0
+            task.parts = []
+            lo, hi = task.segments[0]
+            if lo >= hi:
+                raise AplSyntaxError("empty expression in semicolon output")
+            task.stage = "AFTER_SEMI_SEG"
+            self.stack.append(_SliceTask(tokens=tokens, lo=lo, hi=hi))
+            return None
+
+        self.stack.pop()
+        if task.is_execute:
+            self.delivered = (task.last_val,)
+            return None
+        return _StmtDone(value=task.last_val, should_print=False)
 
     def _step_statement(self, task: _StatementTask, env: Env) -> Any:
         tokens = task.tokens
@@ -603,60 +751,54 @@ class ExprMachine:
                     return None
                 return _StmtDone(value=None, should_print=False)
 
-            # Branch statement: `}` or `} expr`
-            if tokens[0].kind == TokenKind.BRANCH:
-                if task.is_execute:
-                    raise AplSyntaxError("branch not supported inside execute (B@J)")
-                if len(tokens) == 1:
-                    self.stack.pop()
-                    return _BranchDone(target_line=0)
-                task.stage = "AFTER_BRANCH"
-                self.stack.append(_SliceTask(tokens=tokens, lo=1, hi=len(tokens)))
-                return None
-
-            task.segments = _split_top_level_semis(tokens, 0, len(tokens))
-            if len(task.segments) == 1:
-                lo, hi = task.segments[0]
-                task.stage = "AFTER_SINGLE"
-                self.stack.append(_SliceTask(tokens=tokens, lo=lo, hi=hi))
-                return None
-
-            # Semicolon heterogeneous print
-            task.seg_idx = 0
-            task.parts = []
-            lo, hi = task.segments[0]
-            if lo >= hi:
-                raise AplSyntaxError("empty expression in semicolon output")
-            task.stage = "AFTER_SEMI_SEG"
-            self.stack.append(_SliceTask(tokens=tokens, lo=lo, hi=hi))
-            return None
+            task.diamonds = _split_top_level_diamonds(tokens, 0, len(tokens))
+            task.dia_idx = 0
+            return self._start_diamond_clause(task)
 
         if task.stage == "AFTER_BRANCH":
             val, _ = self.delivered
             self.delivered = None
-            self.stack.pop()
             if val is None:
                 raise AplValueError("branch expression returned no value")
+            if not isinstance(val, AplValue):
+                raise AplDomainError("branch target must be numeric")
             if val.size == 0:
+                # Empty vector branch is a no-op: continue to next diamond clause if any
+                task.dia_idx += 1
+                if task.dia_idx < len(task.diamonds):
+                    return self._start_diamond_clause(task)
+                self.stack.pop()
                 return _BranchDone(target_line=None)
             val.require_numeric()
-            target = fuzz_to_int(float(val.arr.ravel()[0]), env.ct)
+            target = fuzz_to_int(float(val.require_real(env.ct).ravel()[0]), env.ct)
+            self.stack.pop()
             return _BranchDone(target_line=target)
 
         if task.stage == "AFTER_SINGLE":
             val, last_was_assign = self.delivered
             self.delivered = None
+            task.last_val = val
+            should_print = isinstance(val, AplValue) and (not last_was_assign)
+            has_more = any(
+                lo < hi for lo, hi in task.diamonds[task.dia_idx + 1 :]
+            )
+            if has_more:
+                if should_print and not task.is_execute:
+                    env.stdout.write(format_value(val, pp=env.pp, pw=env.pw) + "\n")
+                    env.stdout.flush()
+                task.dia_idx += 1
+                return self._start_diamond_clause(task)
+
             self.stack.pop()
             if task.is_execute:
                 self.delivered = (val,)
                 return None
-            should_print = (val is not None) and (not last_was_assign)
             return _StmtDone(value=val, should_print=should_print)
 
         if task.stage == "AFTER_SEMI_SEG":
             val, _ = self.delivered
             self.delivered = None
-            if val is None:
+            if not isinstance(val, AplValue):
                 raise AplValueError("expression returned no value")
             task.parts.append(format_value(val, pp=env.pp, pw=env.pw))
             task.last_val = val
@@ -670,6 +812,12 @@ class ExprMachine:
 
             env.stdout.write("".join(task.parts) + "\n")
             env.stdout.flush()
+            has_more = any(
+                lo < hi for lo, hi in task.diamonds[task.dia_idx + 1 :]
+            )
+            if has_more:
+                task.dia_idx += 1
+                return self._start_diamond_clause(task)
             self.stack.pop()
             if task.is_execute:
                 self.delivered = (task.last_val,)
@@ -705,12 +853,30 @@ class ExprMachine:
             self.delivered = None
             var_name, next_i = task.pending
             task.pending = None
-            entry = env.symtab.get(var_name)
+            entry = _lookup_symbol(var_name, env, self.lex_scope)
             if entry is None or entry.kind != SymbolKind.LV or not isinstance(entry.value, AplValue):
                 raise AplValueError(f"undefined variable '{var_name}'")
-            assert task.val is not None
+            assert isinstance(task.val, AplValue)
             updated = _apply_index_write(entry.value, slots, task.val, env)
-            env.symtab.set_var(var_name, updated)
+            _assign_symbol(var_name, updated, env, self.lex_scope)
+            task.i = next_i
+            task.last_was_assign = True
+            task.stage = "LOOP"
+
+        elif task.stage == "AFTER_MOD_INDEX_ASSIGN":
+            (slots,) = self.delivered
+            self.delivered = None
+            var_name, next_i, mod_op = task.pending
+            task.pending = None
+            entry = _lookup_symbol(var_name, env, self.lex_scope)
+            if entry is None or entry.kind != SymbolKind.LV or not isinstance(entry.value, AplValue):
+                raise AplValueError(f"undefined variable '{var_name}'")
+            assert isinstance(task.val, AplValue)
+            cur_slice = _apply_index_read(entry.value, slots, env)
+            new_slice = _apply_mod_assign_op(mod_op, cur_slice, task.val, env)
+            updated = _apply_index_write(entry.value, slots, new_slice, env)
+            _assign_symbol(var_name, updated, env, self.lex_scope)
+            task.val = new_slice
             task.i = next_i
             task.last_was_assign = True
             task.stage = "LOOP"
@@ -724,7 +890,7 @@ class ExprMachine:
         elif task.stage == "AFTER_DF_LHS":
             new_i, lhs = self.delivered
             self.delivered = None
-            if lhs is None:
+            if not isinstance(lhs, AplValue):
                 raise AplValueError("left operand returned no value")
             fn_obj, rhs_val = task.pending
             task.pending = None
@@ -732,6 +898,9 @@ class ExprMachine:
             task.last_was_assign = False
             if isinstance(fn_obj, PyFunc):
                 task.val = _call_pyfunc(fn_obj, (lhs, rhs_val))
+                task.stage = "LOOP"
+            elif isinstance(fn_obj, AplCallable):
+                task.val = fn_obj.call(env, lhs, rhs_val)
                 task.stage = "LOOP"
             else:
                 assert isinstance(fn_obj, TradFunc)
@@ -800,13 +969,52 @@ class ExprMachine:
 
             tok = tokens[task.i - 1]
 
-            # 1. Assignment
+            # 1. Assignment & Modified Assignment (`a { v`, `a +{ v`, `a[i] +{ v`)
             if tok.kind == TokenKind.ASSIGN:
                 if task.i - 2 < task.lo:
                     raise AplSyntaxError("missing assignment target")
                 target = tokens[task.i - 2]
+
+                # Modified assignment: `<var> <op> ← val` or `<var>[i] <op> ← val`
+                if target.kind == TokenKind.OP and task.i - 3 >= task.lo:
+                    mod_op = str(target.value)
+                    lhs_target = tokens[task.i - 3]
+                    if lhs_target.kind == TokenKind.IDENT:
+                        var_name = str(lhs_target.value)
+                        cur_entry = _lookup_symbol(var_name, env, self.lex_scope)
+                        if (
+                            cur_entry is None
+                            or cur_entry.kind != SymbolKind.LV
+                            or not isinstance(cur_entry.value, AplValue)
+                        ):
+                            raise AplValueError(f"undefined variable '{var_name}'")
+                        if not isinstance(task.val, AplValue):
+                            raise AplDomainError("modified assignment requires array value")
+                        new_val = _apply_mod_assign_op(mod_op, cur_entry.value, task.val, env)
+                        task.val = _assign_symbol(var_name, new_val, env, self.lex_scope)
+                        task.i -= 3
+                        task.last_was_assign = True
+                        continue
+                    if lhs_target.kind == TokenKind.RBKT:
+                        lbkt_idx = _find_matching_open(tokens, task.i - 3)
+                        if lbkt_idx - 1 < task.lo or tokens[lbkt_idx - 1].kind != TokenKind.IDENT:
+                            raise AplSyntaxError("indexed assignment target must be a variable name")
+                        var_name = str(tokens[lbkt_idx - 1].value)
+                        segs = _split_top_level_semis(tokens, lbkt_idx + 1, task.i - 3)
+                        task.pending = (var_name, lbkt_idx - 1, mod_op)
+                        task.stage = "AFTER_MOD_INDEX_ASSIGN"
+                        self.stack.append(
+                            _IndexSlotsTask(
+                                tokens=tokens,
+                                segs=segs,
+                                cur_idx=len(segs) - 1,
+                                results=[None] * len(segs),
+                            )
+                        )
+                        return None
+
                 if target.kind == TokenKind.IDENT:
-                    env.symtab.set_var(str(target.value), task.val)
+                    task.val = _assign_symbol(str(target.value), task.val, env, self.lex_scope)
                     task.i -= 2
                     task.last_was_assign = True
                     continue
@@ -828,18 +1036,22 @@ class ExprMachine:
                     )
                     return None
                 if target.kind == TokenKind.QUAD:
+                    if not isinstance(task.val, AplValue):
+                        raise AplDomainError("cannot print function to quad")
                     env.stdout.write(format_value(task.val, pp=env.pp, pw=env.pw) + "\n")
                     env.stdout.flush()
                     task.i -= 2
                     task.last_was_assign = True
                     continue
                 if target.kind == TokenKind.QVAR:
+                    if not isinstance(task.val, AplValue):
+                        raise AplDomainError("quad variable requires array value")
                     _write_qvar(str(target.value), task.val, env)
                     task.i -= 2
                     task.last_was_assign = True
                     continue
                 if target.kind == TokenKind.QQUAD:
-                    if not task.val.is_char:
+                    if not isinstance(task.val, AplValue) or not task.val.is_char:
                         raise AplDomainError("assign value not character")
                     if task.val.rank > 1:
                         raise AplRankError("rank of assign value too large")
@@ -854,12 +1066,65 @@ class ExprMachine:
                     continue
                 raise AplSyntaxError(f"invalid assignment target at column {target.pos}")
 
-            # 2. Live identifier lookup (MF or DF)
+            # 1b. Inline Dfn applied to RHS value: `(@{ ... } val` or `lhs (@{ ... } val`
+            if tok.kind == TokenKind.RBRACE:
+                if not isinstance(task.val, AplValue):
+                    raise AplSyntaxError("dfn expects array right operand")
+                lbrace_idx = _find_matching_open(tokens, task.i - 1)
+                if lbrace_idx < task.lo:
+                    raise AplSyntaxError("unmatched '}'")
+                dfn = Dfn(
+                    body_tokens=tokens[lbrace_idx + 1 : task.i - 1],
+                    captured_scope=self.lex_scope,
+                )
+                if _can_end_e1(tokens, lbrace_idx - 1, task.lo, env, self.lex_scope):
+                    task.pending = (dfn, task.val)
+                    task.stage = "AFTER_DF_LHS"
+                    self.stack.append(_E1Task(tokens=tokens, lo=task.lo, hi=lbrace_idx))
+                    return None
+                task.val = dfn.call(env, None, task.val)
+                task.i = lbrace_idx
+                task.last_was_assign = False
+                continue
+
+            # 1c. Self-recursion inside a dfn (`G` / `∇`)
+            if tok.kind == TokenKind.DEL and self.lex_scope is not None:
+                self_entry = self.lex_scope.lookup("∇")
+                if self_entry is None or not isinstance(self_entry.value, AplCallable):
+                    raise AplSyntaxError("del self-reference only valid inside a dfn")
+                if not isinstance(task.val, AplValue):
+                    raise AplSyntaxError("self-recursive dfn expects array right operand")
+                fn_obj = self_entry.value
+                if _can_end_e1(tokens, task.i - 2, task.lo, env, self.lex_scope):
+                    task.pending = (fn_obj, task.val)
+                    task.stage = "AFTER_DF_LHS"
+                    self.stack.append(_E1Task(tokens=tokens, lo=task.lo, hi=task.i - 1))
+                    return None
+                task.val = fn_obj.call(env, None, task.val)
+                task.i -= 1
+                task.last_was_assign = False
+                continue
+
+            # 2. Live identifier lookup (MF, DF, or ambivalent FN)
             if tok.kind == TokenKind.IDENT:
                 name = str(tok.value)
-                entry = env.symtab.get(name)
+                entry = _lookup_symbol(name, env, self.lex_scope)
                 if entry is None:
                     raise AplValueError(f"undefined symbol '{name}'")
+                if entry.kind == SymbolKind.FN:
+                    assert isinstance(entry.value, AplCallable)
+                    if not isinstance(task.val, AplValue):
+                        raise AplSyntaxError(f"function '{name}' expects array right operand")
+                    fn_obj = entry.value
+                    if _can_end_e1(tokens, task.i - 2, task.lo, env, self.lex_scope):
+                        task.pending = (fn_obj, task.val)
+                        task.stage = "AFTER_DF_LHS"
+                        self.stack.append(_E1Task(tokens=tokens, lo=task.lo, hi=task.i - 1))
+                        return None
+                    task.val = fn_obj.call(env, None, task.val)
+                    task.i -= 1
+                    task.last_was_assign = False
+                    continue
                 if entry.kind == SymbolKind.MF:
                     fn_obj = entry.value
                     task.i -= 1
@@ -965,7 +1230,7 @@ class ExprMachine:
             task.stage = "LOOP"
             return
 
-        if not _can_end_e1(tokens, op_idx - 1, task.lo, env):
+        if not _can_end_e1(tokens, op_idx - 1, task.lo, env, self.lex_scope):
             raise AplSyntaxError(f"missing left operand for {tokens[op_idx].value!r}")
 
         def _apply(lhs: AplValue) -> AplValue:
@@ -1029,7 +1294,7 @@ class ExprMachine:
             return
 
         if op_sym in DYADIC_ONLY_OPS:
-            if not _can_end_e1(tokens, op_idx - 1, task.lo, env):
+            if not _can_end_e1(tokens, op_idx - 1, task.lo, env, self.lex_scope):
                 raise AplSyntaxError(f"operator {op_sym!r} requires a left operand")
             task.pending = lambda lhs: _apply_primitive_dyadic(
                 op_sym, lhs, rhs, env, axis_val=axis_val
@@ -1039,7 +1304,7 @@ class ExprMachine:
             return
 
         if op_sym in AMBIVALENT_OPS:
-            if _can_end_e1(tokens, op_idx - 1, task.lo, env):
+            if _can_end_e1(tokens, op_idx - 1, task.lo, env, self.lex_scope):
                 task.pending = lambda lhs: _apply_primitive_dyadic(
                     op_sym, lhs, rhs, env, axis_val=axis_val
                 )
@@ -1160,9 +1425,21 @@ class ExprMachine:
                 self.delivered = (task.hi - 1, AplValue.from_str(line))
                 return None
 
+            if tok.kind == TokenKind.RBRACE:
+                lbrace_idx = _find_matching_open(tokens, task.hi - 1)
+                if lbrace_idx < task.lo:
+                    raise AplSyntaxError("unmatched '}'")
+                dfn = Dfn(
+                    body_tokens=tokens[lbrace_idx + 1 : task.hi - 1],
+                    captured_scope=self.lex_scope,
+                )
+                self.stack.pop()
+                self.delivered = (lbrace_idx, dfn)
+                return None
+
             if tok.kind == TokenKind.IDENT:
                 name = str(tok.value)
-                entry = env.symtab.get(name)
+                entry = _lookup_symbol(name, env, self.lex_scope)
                 if entry is None:
                     raise AplValueError(f"undefined symbol '{name}'")
                 if entry.kind in (SymbolKind.LV, SymbolKind.LBL):
@@ -1255,6 +1532,8 @@ def _run_trampoline(
                 continue
             if isinstance(sig, _StmtDone):
                 return EvalResult(value=sig.value, should_print=sig.should_print)
+            if isinstance(sig, _SliceDone):
+                return EvalResult(value=sig.value, should_print=not sig.last_was_assign)
             if isinstance(sig, _BranchDone):
                 # Top-level immediate branch: handled by caller (`handle_immediate_branch`)
                 return EvalResult(
@@ -1393,14 +1672,169 @@ def _handle_immediate_branch(tokens: List[Token], env: Env) -> EvalResult:
     return EvalResult(value=None, should_print=False)
 
 
+def _apply_mod_assign_op(
+    op_sym: str, lhs: AplValue, rhs: AplValue, env: Env
+) -> AplValue:
+    return _apply_primitive_dyadic(op_sym, lhs, rhs, env)
+
+
+def _eval_slice_in_scope(
+    tokens: List[Token],
+    lo: int,
+    hi: int,
+    env: Env,
+    lex_scope: Optional[LexicalScope],
+) -> Tuple[Any, bool]:
+    """Evaluate tokens[lo:hi] in `lex_scope` using the standard trampoline."""
+    target_depth = len(env.frames)
+    machine = ExprMachine(_SliceTask(tokens=tokens, lo=lo, hi=hi), lex_scope=lex_scope)
+    res = _run_trampoline(env, target_depth=target_depth, top_machine=machine)
+    assert res is not None
+    return res.value, (not res.should_print)
+
+
+def eval_dfn(
+    dfn: Dfn,
+    env: Env,
+    lhs: Optional[AplValue],
+    rhs: AplValue,
+) -> Any:
+    """Evaluate a lexically-scoped Dfn (`(@{ ... }` / `{ ... }`).
+
+    Bindings installed in fresh `LexicalScope(parent=dfn.captured_scope)`:
+        W, ⍵ -> right argument
+        A, ⍺ -> left argument (when dyadic; `A ← default` sets default when monadic)
+        ∇    -> self (also accessed via `G`)
+    Supports `⋄`/`<@>` statements, `cond : expr` guards, nested lexical closures,
+    and direct tail-call optimization for self-recursive `G`/`∇` calls.
+    """
+    cur_lhs = lhs
+    cur_rhs = rhs
+    stmts = _split_top_level_diamonds(dfn.body_tokens, 0, len(dfn.body_tokens))
+
+    while True:
+        lex = LexicalScope(parent=dfn.captured_scope)
+        w_entry = SymEntry(SymbolKind.LV, cur_rhs)
+        lex.set_local("W", w_entry)
+        lex.set_local("⍵", w_entry)
+        lex.set_local("∇", SymEntry(SymbolKind.FN, dfn))
+        if cur_lhs is not None:
+            a_entry = SymEntry(SymbolKind.LV, cur_lhs)
+            lex.set_local("A", a_entry)
+            lex.set_local("⍺", a_entry)
+
+        last_val: Any = None
+        tail_called = False
+
+        for s_lo, s_hi in stmts:
+            if s_lo >= s_hi:
+                continue
+
+            colon_idx = _find_top_level_colon(dfn.body_tokens, s_lo, s_hi)
+            if colon_idx is not None:
+                cond_val, _ = _eval_slice_in_scope(
+                    dfn.body_tokens, s_lo, colon_idx, env, lex
+                )
+                if not isinstance(cond_val, AplValue):
+                    raise AplDomainError("dfn guard condition must be boolean")
+                b_arr = cond_val.as_bool_array(env.ct)
+                if b_arr.size != 1:
+                    raise AplLengthError("dfn guard condition must be scalar or 1-element")
+                if bool(b_arr.reshape(()).item()):
+                    if colon_idx + 1 >= s_hi:
+                        return None
+                    # Check tail self-recursion inside guard body
+                    tco = _try_tail_self_call(dfn.body_tokens, colon_idx + 1, s_hi, env, lex)
+                    if tco is not None:
+                        cur_lhs, cur_rhs = tco
+                        tail_called = True
+                        break
+                    val, _ = _eval_slice_in_scope(
+                        dfn.body_tokens, colon_idx + 1, s_hi, env, lex
+                    )
+                    return val
+                continue
+
+            # Regular dfn statement: check tail self-recursion first
+            tco = _try_tail_self_call(dfn.body_tokens, s_lo, s_hi, env, lex)
+            if tco is not None:
+                cur_lhs, cur_rhs = tco
+                tail_called = True
+                break
+
+            val, last_was_assign = _eval_slice_in_scope(
+                dfn.body_tokens, s_lo, s_hi, env, lex
+            )
+            if not last_was_assign:
+                return val
+            last_val = val
+
+        if not tail_called:
+            return last_val
+
+
+def _try_tail_self_call(
+    tokens: List[Token],
+    lo: int,
+    hi: int,
+    env: Env,
+    lex: LexicalScope,
+) -> Optional[Tuple[Optional[AplValue], AplValue]]:
+    """Detect direct tail self-call `∇ rhs` or `lhs ∇ rhs` to avoid Python recursion limits."""
+    # Find a top-level DEL token at lo (monadic tail call: `G expr`)
+    # or preceded by a single e1 (dyadic tail call: `(a) G expr` or `x G expr`)
+    if lo < hi and tokens[lo].kind == TokenKind.DEL and lo + 1 < hi:
+        # Ensure no other operator is left of DEL (it IS at `lo`!)
+        new_rhs, _ = _eval_slice_in_scope(tokens, lo + 1, hi, env, lex)
+        if not isinstance(new_rhs, AplValue):
+            raise AplValueError("tail self-call right argument returned no value")
+        return None, new_rhs
+
+    # Check dyadic tail call `<e1> G <rhs>` where `<e1>` spans exactly [lo .. del_idx)
+    del_idx: Optional[int] = None
+    depth = 0
+    for idx in range(lo, hi):
+        k = tokens[idx].kind
+        if k in (TokenKind.LPAR, TokenKind.LBKT, TokenKind.LBRACE):
+            depth += 1
+        elif k in (TokenKind.RPAR, TokenKind.RBKT, TokenKind.RBRACE):
+            depth -= 1
+        elif k == TokenKind.DEL and depth == 0:
+            del_idx = idx
+            break
+    if del_idx is not None and del_idx > lo and del_idx + 1 < hi:
+        # Verify tokens[lo:del_idx] is a single atomic e1 (paren expr, single VALUE, or single IDENT)
+        is_single_e1 = (
+            (del_idx - lo == 1 and tokens[lo].kind in (TokenKind.VALUE, TokenKind.IDENT))
+            or (
+                tokens[del_idx - 1].kind == TokenKind.RPAR
+                and _find_matching_open(tokens, del_idx - 1) == lo
+            )
+        )
+        if is_single_e1:
+            # Evaluate right-to-left: rhs first, then lhs!
+            new_rhs, _ = _eval_slice_in_scope(tokens, del_idx + 1, hi, env, lex)
+            new_lhs, _ = _eval_slice_in_scope(tokens, lo, del_idx, env, lex)
+            if not isinstance(new_rhs, AplValue) or not isinstance(new_lhs, AplValue):
+                raise AplValueError("tail self-call argument returned no value")
+            return new_lhs, new_rhs
+    return None
+
+
 def call_function(
-    fn_obj: TradFunc | PyFunc,
+    fn_obj: TradFunc | PyFunc | AplCallable,
     args: Tuple[AplValue, ...],
     env: Env,
-) -> Optional[AplValue]:
-    """Invoke a TradFunc or PyFunc directly (used by Session.call)."""
+) -> Any:
+    """Invoke a TradFunc, PyFunc, or AplCallable directly (used by Session.call)."""
     if isinstance(fn_obj, PyFunc):
         return _call_pyfunc(fn_obj, args)
+    if isinstance(fn_obj, AplCallable):
+        if len(args) == 1:
+            return fn_obj.call(env, None, args[0])
+        if len(args) == 2:
+            return fn_obj.call(env, args[0], args[1])
+        raise AplSyntaxError("ambivalent APL function expects 1 or 2 arguments")
 
     left_val = args[0] if fn_obj.valence == 2 else None
     right_val = args[-1] if fn_obj.valence >= 1 else None

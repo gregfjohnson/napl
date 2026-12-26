@@ -79,7 +79,12 @@ _FONT_MAP: List[Tuple[str, str]] = [
     (">", "greater than"),
     ("/@= or #", "not equal"),
     ("L", "quad (Lio Lct Lpp Lpw Lav)"),
-    ("}", "right arrow (branch)"),
+    ("->", "right arrow (branch)"),
+    ("<@>", "diamond (statement sep)"),
+    ("(@{ ... }", "dfn (A=left, W=right)"),
+    ("~@:", "commute / selfie"),
+    ("J@:", "rank"),
+    ("*@:", "power"),
     ("V", "or"),
     ("^", "and"),
     ("D", "floor / minimum"),
@@ -155,7 +160,7 @@ class SymbolProxy:
             assert isinstance(entry.value, AplValue)
             return entry.value.arr  # read-only ndarray directly
 
-        if entry.kind in (SymbolKind.NF, SymbolKind.MF, SymbolKind.DF):
+        if entry.kind in (SymbolKind.NF, SymbolKind.MF, SymbolKind.DF, SymbolKind.FN):
             def _wrapper(*args: Any) -> Any:
                 return session.call(name, *args)
 

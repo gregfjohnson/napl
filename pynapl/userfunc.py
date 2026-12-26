@@ -285,7 +285,7 @@ def quad_nc(env: Env, rhs: AplValue) -> AplValue:
         code = 1
     elif entry.kind == SymbolKind.LV:
         code = 2
-    elif entry.kind in (SymbolKind.NF, SymbolKind.MF, SymbolKind.DF):
+    elif entry.kind in (SymbolKind.NF, SymbolKind.MF, SymbolKind.DF, SymbolKind.FN):
         code = 3
     else:
         code = 4
@@ -306,7 +306,7 @@ def quad_nl(env: Env, rhs: AplValue) -> AplValue:
         elif c == 2:
             wanted.add(SymbolKind.LV)
         elif c == 3:
-            wanted.update((SymbolKind.NF, SymbolKind.MF, SymbolKind.DF))
+            wanted.update((SymbolKind.NF, SymbolKind.MF, SymbolKind.DF, SymbolKind.FN))
         else:
             raise AplBotchError(f"invalid Lnl class code {c}")
 

@@ -25,8 +25,8 @@ from .values import AplValue
 class TokenKind(Enum):
     VALUE = "VALUE"          # Numeric scalar/vector or char scalar/vector AplValue
     IDENT = "IDENT"          # Untyped identifier name
-    QUAD = "QUAD"            # Bare quad: L
-    QQUAD = "QQUAD"          # Quote-quad: '@L
+    QUAD = "QUAD"            # Bare quad: L / ⎕
+    QQUAD = "QQUAD"          # Quote-quad: '@L / ⍞
     QVAR = "QVAR"            # Named quad var: Lio, Lct, Lpp, Lpw, Lav, Lts, ...
     QFUNC = "QFUNC"          # Named quad func: Lfx, Lcr, Lnc, Lnl, Lex, ...
     OP = "OP"                # Primitive function (canonical unicode symbol)
@@ -35,14 +35,20 @@ class TokenKind(Enum):
     BSLASH = "BSLASH"        # \  (scan / expand)
     BSLASHBAR = "BSLASHBAR"  # ⍀  (scan / expand first axis)
     DOT = "DOT"              # .  (inner / outer product)
-    JOT = "JOT"              # ∘  (outer product left operand)
+    JOT = "JOT"              # ∘  (outer product / bind / beside)
+    COMMUTE = "COMMUTE"      # ⍨  (commute / selfie, from ~@:)
+    RANK = "RANK"            # ⍤  (rank operator, from J@:)
+    POWER = "POWER"          # ⍣  (power operator, from *@:)
     ASSIGN = "ASSIGN"        # ←  (from {)
-    BRANCH = "BRANCH"        # →  (from })
+    BRANCH = "BRANCH"        # →  (from ->)
     DEL = "DEL"              # ∇  (from G)
+    DIAMOND = "DIAMOND"      # ⋄  (statement separator, from <@>)
     LPAR = "LPAR"            # (
     RPAR = "RPAR"            # )
     LBKT = "LBKT"            # [
     RBKT = "RBKT"            # ]
+    LBRACE = "LBRACE"        # {  (dfn open, from (@{)
+    RBRACE = "RBRACE"        # }  (dfn close, from } or )@})
     SEMI = "SEMI"            # ;
     COLON = "COLON"          # :
     SYSCMD = "SYSCMD"        # )command ...
@@ -82,6 +88,13 @@ OVERSTRIKE_TABLE: Dict[Tuple[str, str], Tuple[TokenKind, str]] = {
     ("B", "J"): (TokenKind.OP, "⍎"),       # execute
     ("J", "N"): (TokenKind.OP, "⍕"),       # format
     ("C", "J"): (TokenKind.OP, "⍝"),       # comment (handled specially)
+    # Modern touchtype overstrikes
+    ("<", ">"): (TokenKind.DIAMOND, "⋄"),  # diamond statement separator
+    ("(", "{"): (TokenKind.LBRACE, "{"),   # dfn open
+    (")", "}"): (TokenKind.RBRACE, "}"),   # dfn close (alt)
+    (":", "~"): (TokenKind.COMMUTE, "⍨"),  # commute / selfie (~@:)
+    (":", "J"): (TokenKind.RANK, "⍤"),     # rank operator (J@:)
+    ("*", ":"): (TokenKind.POWER, "⍣"),    # power operator (*@:)
 }
 
 # Single-character touchtype ASCII + Unicode APL mappings
@@ -104,7 +117,7 @@ SINGLE_CHAR_TABLE: Dict[str, Tuple[TokenKind, str]] = {
     "G": (TokenKind.DEL, "∇"),
     # Non-letter ASCII single-char symbols
     "{": (TokenKind.ASSIGN, "←"),
-    "}": (TokenKind.BRANCH, "→"),
+    "}": (TokenKind.RBRACE, "}"),
     "$": (TokenKind.OP, "≤"),
     "&": (TokenKind.OP, "≥"),
     "#": (TokenKind.OP, "≠"),
@@ -167,7 +180,7 @@ SINGLE_CHAR_TABLE: Dict[str, Tuple[TokenKind, str]] = {
     "⍕": (TokenKind.OP, "⍕"),
     "⍎": (TokenKind.OP, "⍎"),
     "⌶": (TokenKind.OP, "⌶"),
-    # Modern flat-array primitives
+    # Modern flat-array primitives & operators
     "≢": (TokenKind.OP, "≢"),
     "≡": (TokenKind.OP, "≡"),
     "⍸": (TokenKind.OP, "⍸"),
@@ -177,6 +190,10 @@ SINGLE_CHAR_TABLE: Dict[str, Tuple[TokenKind, str]] = {
     "⍷": (TokenKind.OP, "⍷"),
     "⊢": (TokenKind.OP, "⊢"),
     "⊣": (TokenKind.OP, "⊣"),
+    "⋄": (TokenKind.DIAMOND, "⋄"),
+    "⍨": (TokenKind.COMMUTE, "⍨"),
+    "⍤": (TokenKind.RANK, "⍤"),
+    "⍣": (TokenKind.POWER, "⍣"),
 }
 
 # Uppercase letters claimed by aplette touchtype operators (cannot appear in idents)
@@ -199,10 +216,12 @@ MAX_IDENT_LEN = 39  # NAMS - 1 in aplette/source/include/apl.h
 
 
 def _is_ident_start(ch: str) -> bool:
-    """True if ch can begin an APL identifier in touchtype mode."""
+    """True if ch can begin an APL identifier in touchtype / Unicode mode."""
     if "a" <= ch <= "z":
         return True
     if "A" <= ch <= "Z" and ch not in TOUCHTYPE_UPPER_OPS:
+        return True
+    if ch in ("⍺", "⍵"):
         return True
     return False
 
@@ -362,10 +381,10 @@ def _scan_number(line: str, start: int) -> Tuple[float | complex, int]:
 
 
 def _check_balanced_delimiters(tokens: List[Token]) -> None:
-    """Verify () and [] are properly nested and balanced."""
+    """Verify (), [], and dfn braces are properly nested and balanced."""
     stack: List[TokenKind] = []
     for tok in tokens:
-        if tok.kind in (TokenKind.LPAR, TokenKind.LBKT):
+        if tok.kind in (TokenKind.LPAR, TokenKind.LBKT, TokenKind.LBRACE):
             stack.append(tok.kind)
         elif tok.kind == TokenKind.RPAR:
             if not stack or stack[-1] != TokenKind.LPAR:
@@ -375,8 +394,12 @@ def _check_balanced_delimiters(tokens: List[Token]) -> None:
             if not stack or stack[-1] != TokenKind.LBKT:
                 raise AplSyntaxError(f"unmatched ']' at column {tok.pos}")
             stack.pop()
+        elif tok.kind == TokenKind.RBRACE:
+            if not stack or stack[-1] != TokenKind.LBRACE:
+                raise AplSyntaxError(f"unmatched '}}' at column {tok.pos}")
+            stack.pop()
     if stack:
-        opener = "(" if stack[-1] == TokenKind.LPAR else "["
+        opener = {TokenKind.LPAR: "(", TokenKind.LBKT: "[", TokenKind.LBRACE: "(@{"}[stack[-1]]
         raise AplSyntaxError(f"unclosed '{opener}'")
 
 
@@ -436,6 +459,12 @@ def tokenize(line: str) -> List[Token]:
         # 1b. Unicode APL comment lamp `⍝` skips to end of line
         if ch == "⍝":
             break
+
+        # 1c. Two-char arrow `->` for branch (`→`)
+        if ch == "-" and i + 1 < n and line[i + 1] == ">":
+            raw_tokens.append(Token(TokenKind.BRANCH, "→", i))
+            i += 2
+            continue
 
         # 2. String literal
         if ch == "'":

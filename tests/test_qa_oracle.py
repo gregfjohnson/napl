@@ -205,6 +205,19 @@ def compare_tier3_strict(actual: str, expected: str) -> Tuple[bool, str]:
     )
 
 
+def _normalize_legacy_aplette_branches(src: str) -> str:
+    """Convert legacy aplette leading `}` branch lines to modern `->` for QA oracle parity."""
+    out_lines: List[str] = []
+    for ln in src.splitlines(keepends=True):
+        stripped = ln.lstrip(" \t")
+        if stripped.startswith("}"):
+            indent = ln[: len(ln) - len(stripped)]
+            out_lines.append(indent + "->" + stripped[1:])
+        else:
+            out_lines.append(ln)
+    return "".join(out_lines)
+
+
 def run_qa_script(
     inp_text: str,
     *,
@@ -221,7 +234,8 @@ def run_qa_script(
         err = io.StringIO()
         inp_stream = io.StringIO(stdin_text) if stdin_text is not None else None
         sess = Session(io=io_origin, stdin=inp_stream, stdout=out, stderr=err)
-        sess.run_stream(io.StringIO(inp_text), print_results=True)
+        normalized = _normalize_legacy_aplette_branches(inp_text)
+        sess.run_stream(io.StringIO(normalized), print_results=True)
         return out.getvalue()
     finally:
         os.chdir(prev_cwd)

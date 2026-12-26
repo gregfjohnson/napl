@@ -321,7 +321,7 @@ G
         assert s.get("g") == 2.0
 
         # Resume execution from line 1 -> unwinds cleanly and restores global g == 100!
-        s.execute_line("} 1")
+        s.execute_line("-> 1")
         assert s.si == []
         assert s.get("g") == 100.0
 
