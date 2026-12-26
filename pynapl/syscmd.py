@@ -263,6 +263,9 @@ def _resolve_save_path(path: str | os.PathLike[str]) -> Path:
     return p
 
 
+_BUNDLED_WS_DIR = Path(__file__).resolve().parent / "workspaces"
+
+
 def _resolve_load_path(path: str | os.PathLike[str]) -> Path:
     p = Path(path)
     if p.exists():
@@ -271,6 +274,10 @@ def _resolve_load_path(path: str | os.PathLike[str]) -> Path:
         alt = p.with_suffix(WORKSPACE_EXT)
         if alt.exists():
             return alt
+        # Fallback: check bundled standard workspaces (e.g. `)load modern`)
+        bundled = _BUNDLED_WS_DIR / alt.name
+        if bundled.exists():
+            return bundled
     return p
 
 
@@ -400,6 +407,50 @@ def load_workspace(session: Session, path: str | os.PathLike[str]) -> Path:
     # Execute latent expression Llx if non-empty
     if lx_str.strip():
         session.execute_line(lx_str, print_result=True)
+
+    return in_path
+
+
+def copy_workspace(session: Session, path: str | os.PathLike[str]) -> Path:
+    """Copy vars and TradFuncs from a workspace archive into the current Session without clearing."""
+    in_path = _resolve_load_path(path)
+    if not in_path.exists():
+        raise AplDomainError(f"workspace file not found: '{in_path}'")
+
+    try:
+        with zipfile.ZipFile(in_path, "r") as zf:
+            meta = json.loads(zf.read("meta.json").decode("utf-8"))
+            npz_bytes = zf.read("arrays.npz")
+    except (OSError, KeyError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
+        raise AplDomainError(f"invalid workspace file '{in_path}': {exc}") from exc
+
+    if meta.get("format") != WORKSPACE_FORMAT or meta.get("version") != WORKSPACE_VERSION:
+        raise AplDomainError(
+            f"unsupported workspace format {meta.get('format')!r} v{meta.get('version')!r}"
+        )
+
+    env = session.env
+    with np.load(io.BytesIO(npz_bytes), allow_pickle=False) as npz:
+        for var_desc in meta.get("vars", []):
+            name = str(var_desc["name"])
+            kind = str(var_desc["kind"])
+            shape = tuple(int(d) for d in var_desc["shape"])
+            key = var_desc.get("key")
+            if key is None:
+                if kind == "char":
+                    val = AplValue.empty_char(shape)
+                elif kind == "complex":
+                    val = AplValue.empty_complex(shape)
+                else:
+                    val = AplValue.empty_num(shape)
+            else:
+                raw_arr = np.array(npz[key], copy=True)
+                val = AplValue.from_array_unchecked(raw_arr)
+            env.symtab.set_var(name, val)
+
+    for fn_desc in meta.get("fns", []):
+        source_lines = [str(ln) for ln in fn_desc["source_lines"]]
+        define_tradfunc(source_lines, env)
 
     return in_path
 
@@ -636,6 +687,15 @@ def dispatch_syscmd(session: Session, cmd: str, arg: str) -> None:
             raise AplSyntaxError(")load requires a workspace filename")
         loaded = load_workspace(session, fname)
         out.write(f"loaded {loaded}\n")
+        out.flush()
+        return
+
+    if cmd == "copy":
+        fname = arg.strip()
+        if not fname:
+            raise AplSyntaxError(")copy requires a workspace filename")
+        copied = copy_workspace(session, fname)
+        out.write(f"copied {copied}\n")
         out.flush()
         return
 

@@ -114,10 +114,14 @@ def apply_reduce(
             sign_shape = (1,) * axis + (n,) + (1,) * (rhs.rank - axis - 1)
             res = np.sum(rhs.arr * signs.reshape(sign_shape), axis=axis)
             return AplValue.from_numeric_array(np.array(res, copy=True))
-        if op in ("∧", "∨"):
-            b = rhs.as_bool_array(env.ct)
-            res = (np.logical_and if op == "∧" else np.logical_or).reduce(b, axis=axis)
-            return AplValue.from_array_unchecked(np.array(res, dtype=NUM_DTYPE))
+        if op in ("∧", "∨") and rhs.is_real:
+            # Fast boolean path if all elements are 0/1; numeric GCD/LCM falls through
+            try:
+                b = rhs.as_bool_array(env.ct)
+                res = (np.logical_and if op == "∧" else np.logical_or).reduce(b, axis=axis)
+                return AplValue.from_array_unchecked(np.array(res, dtype=NUM_DTYPE))
+            except AplDomainError:
+                pass
 
     # General exact APL right-to-left fold
     acc = AplValue.from_array_unchecked(np.take(rhs.arr, n - 1, axis=axis).copy())
@@ -157,10 +161,13 @@ def apply_scan(
             sign_shape = (1,) * axis + (n,) + (1,) * (rhs.rank - axis - 1)
             res = np.cumsum(rhs.arr * signs.reshape(sign_shape), axis=axis)
             return AplValue.from_numeric_array(np.array(res, copy=True))
-        if op in ("∧", "∨"):
-            b = rhs.as_bool_array(env.ct)
-            res = (np.logical_and if op == "∧" else np.logical_or).accumulate(b, axis=axis)
-            return AplValue.from_array_unchecked(np.array(res, dtype=NUM_DTYPE))
+        if op in ("∧", "∨") and rhs.is_real:
+            try:
+                b = rhs.as_bool_array(env.ct)
+                res = (np.logical_and if op == "∧" else np.logical_or).accumulate(b, axis=axis)
+                return AplValue.from_array_unchecked(np.array(res, dtype=NUM_DTYPE))
+            except AplDomainError:
+                pass
 
     # General exact APL prefix reduction for non-associative ops
     moved = np.moveaxis(rhs.arr, axis, 0)

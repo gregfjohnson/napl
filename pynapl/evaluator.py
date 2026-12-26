@@ -42,20 +42,27 @@ from .primitives import (
     SCALAR_DYADIC_OPS,
     SCALAR_MONADIC_OPS,
     apply_base,
+    apply_catenate_first,
     apply_catenate_laminate,
     apply_compress,
     apply_deal,
+    apply_depth,
     apply_domino_dyadic,
     apply_domino_monadic,
     apply_drop,
     apply_expand,
+    apply_find,
     apply_format_dyadic,
     apply_format_monadic,
     apply_grade,
     apply_inner_product,
+    apply_intersection,
+    apply_interval_index,
     apply_iota_dyadic,
     apply_iota_monadic,
+    apply_match,
     apply_membership,
+    apply_not_match,
     apply_outer_product,
     apply_ravel,
     apply_reduce,
@@ -68,28 +75,36 @@ from .primitives import (
     apply_scalar_monadic,
     apply_scan,
     apply_shape,
+    apply_table,
     apply_take,
+    apply_tally,
     apply_transpose_dyadic,
     apply_transpose_monadic,
+    apply_union,
+    apply_unique,
+    apply_where,
+    apply_without,
     format_value,
 )
 from .userfunc import strip_line_labels
 from .values import AplValue
 
-# Primitive valence classification (from aplette/source/parser/table_oper.c)
-MONADIC_ONLY_OPS = frozenset({"~", "⍎", "⍋", "⍒"})
+# Primitive valence classification (classic aplette + modern flat-array primitives)
+MONADIC_ONLY_OPS = frozenset({"⍎", "⍋", "⍒"})
 DYADIC_ONLY_OPS = frozenset({
     "<", "≤", "=", "≥", ">", "≠",
     "∧", "∨", "⍲", "⍱",
     "↑", "↓", "⊤", "∈",
+    "∩", "⍷",
 })
 AMBIVALENT_OPS = frozenset({
-    "+", "-", "×", "÷", "*", "|", "⌊", "⌈", "⍟", "○", "!",
+    "+", "-", "×", "÷", "*", "|", "⌊", "⌈", "⍟", "○", "!", "~",
     "⍴", "⍳", ",", "?", "⌽", "⊖", "⍉", "⊥", "⌹", "⍕", "⌶",
+    "≢", "≡", "⍸", "⍪", "∪", "⊢", "⊣",
 })
 
 AXIS_MONADIC_OPS = frozenset({"⍋", "⍒", "⌽", "⊖"})
-AXIS_DYADIC_OPS = frozenset({",", "⌽", "⊖"})
+AXIS_DYADIC_OPS = frozenset({",", "⍪", "⌽", "⊖"})
 
 
 @dataclass
@@ -370,6 +385,18 @@ def _apply_primitive_monadic(
         return apply_domino_monadic(rhs, env)
     if op == "⍕":
         return apply_format_monadic(rhs, env)
+    if op == "≢":
+        return apply_tally(rhs)
+    if op == "≡":
+        return apply_depth(rhs)
+    if op == "⍸":
+        return apply_where(rhs, env)
+    if op == "⍪":
+        return apply_table(rhs)
+    if op == "∪":
+        return apply_unique(rhs, env)
+    if op in ("⊢", "⊣"):
+        return rhs
     if op in DYADIC_ONLY_OPS:
         raise AplSyntaxError(f"operator {op!r} requires a left operand")
     raise AplDomainError(f"monadic primitive {op!r} is not implemented")
@@ -416,6 +443,26 @@ def _apply_primitive_dyadic(
         return apply_domino_dyadic(lhs, rhs, env)
     if op == "⍕":
         return apply_format_dyadic(lhs, rhs, env)
+    if op == "≢":
+        return apply_not_match(lhs, rhs, env)
+    if op == "≡":
+        return apply_match(lhs, rhs, env)
+    if op == "⍸":
+        return apply_interval_index(lhs, rhs, env)
+    if op == "⍪":
+        return apply_catenate_first(lhs, rhs, axis_val=axis_val, env=env)
+    if op == "∪":
+        return apply_union(lhs, rhs, env)
+    if op == "∩":
+        return apply_intersection(lhs, rhs, env)
+    if op == "~":
+        return apply_without(lhs, rhs, env)
+    if op == "⍷":
+        return apply_find(lhs, rhs, env)
+    if op == "⊢":
+        return rhs
+    if op == "⊣":
+        return lhs
     raise AplDomainError(f"dyadic primitive {op!r} is not implemented")
 
 

@@ -24,6 +24,38 @@ def apply_ravel(rhs: AplValue) -> AplValue:
     return AplValue.from_array_unchecked(rhs.arr.reshape((-1,)).copy())
 
 
+def apply_table(rhs: AplValue) -> AplValue:
+    """Monadic `⍪` (Table): reshape any array into a 2D matrix.
+
+    - Scalar () -> (1, 1)
+    - Vector (n,) -> (n, 1)
+    - Rank >= 2 (d0, d1, ...) -> (d0, prod(d1, ...))
+    """
+    if rhs.rank == 0:
+        arr = rhs.arr.reshape((1, 1)).copy()
+    elif rhs.rank == 1:
+        arr = rhs.arr.reshape((rhs.shape[0], 1)).copy()
+    else:
+        rows = rhs.shape[0]
+        cols = math.prod(rhs.shape[1:])
+        arr = rhs.arr.reshape((rows, cols)).copy()
+    return AplValue.from_array_unchecked(arr)
+
+
+def apply_catenate_first(
+    lhs: AplValue,
+    rhs: AplValue,
+    *,
+    axis_val: Optional[AplValue],
+    env: Env,
+) -> AplValue:
+    """Dyadic `⍪` (Catenate-First): catenate along first axis (or `[k]` if specified)."""
+    if axis_val is not None:
+        return apply_catenate_laminate(lhs, rhs, axis_val=axis_val, env=env)
+    first_axis = AplValue.scalar_num(env.io)
+    return apply_catenate_laminate(lhs, rhs, axis_val=first_axis, env=env)
+
+
 def apply_catenate_laminate(
     lhs: AplValue,
     rhs: AplValue,

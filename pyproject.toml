@@ -23,5 +23,8 @@ pynapl = "pynapl.cli:main"
 [tool.setuptools.packages.find]
 include = ["pynapl*"]
 
+[tool.setuptools.package-data]
+pynapl = ["workspaces/*.pynapl"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

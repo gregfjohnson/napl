@@ -596,20 +596,120 @@ def apply_scalar_dyadic(op: str, lhs: AplValue, rhs: AplValue, env: Env) -> AplV
             np.array(np.broadcast_to(fuzz_ne_array(a_arr, b_arr, ct), shape), dtype=NUM_DTYPE)
         )
 
-    # Boolean dyadic ops
-    if op in ("∧", "∨", "⍲", "⍱"):
+    # Boolean / Numeric GCD (∨) & LCM (∧) / NAND (⍲) & NOR (⍱)
+    if op in ("∧", "∨"):
+        return AplValue.from_numeric_array(_dyadic_gcd_lcm(op, a_arr, b_arr, ct))
+
+    if op in ("⍲", "⍱"):
         ba = AplValue.from_numeric_array(np.array(a_arr, copy=True)).as_bool_array(ct)
         bb = AplValue.from_numeric_array(np.array(b_arr, copy=True)).as_bool_array(ct)
-        if op == "∧":
-            out = ba & bb
-        elif op == "∨":
-            out = ba | bb
-        elif op == "⍲":
-            out = ~(ba & bb)
-        else:
-            out = ~(ba | bb)
+        out = ~(ba & bb) if op == "⍲" else ~(ba | bb)
         return AplValue.from_array_unchecked(
             np.array(np.broadcast_to(out, shape), dtype=NUM_DTYPE)
         )
 
     raise AplDomainError(f"unsupported dyadic scalar op {op!r}")
+
+
+def _gcd_euclidean_real(a: np.ndarray, b: np.ndarray, ct: float) -> np.ndarray:
+    """Vectorized Euclidean GCD for real float64 arrays (fast np.gcd for integers)."""
+    aa, bb = np.broadcast_arrays(np.abs(a), np.abs(b))
+    if aa.size == 0:
+        return np.empty(aa.shape, dtype=NUM_DTYPE)
+
+    # Exact integer fast path via C-speed np.gcd
+    ra = np.rint(aa)
+    rb = np.rint(bb)
+    max_i64 = float(2**62)
+    if (
+        np.all(np.isfinite(aa))
+        and np.all(np.isfinite(bb))
+        and np.all(aa < max_i64)
+        and np.all(bb < max_i64)
+        and np.all(fuzz_eq_array(aa, ra, ct).astype(bool))
+        and np.all(fuzz_eq_array(bb, rb, ct).astype(bool))
+    ):
+        return np.gcd(ra.astype(np.int64), rb.astype(np.int64)).astype(NUM_DTYPE)
+
+    # General tolerant Euclidean iteration for non-integer reals
+    u = aa.astype(NUM_DTYPE, copy=True)
+    v = bb.astype(NUM_DTYPE, copy=True)
+    tol = np.maximum(u, v) * max(ct, 1e-13)
+    for _ in range(256):
+        active = v > tol
+        if not np.any(active):
+            break
+        rem = np.empty_like(v)
+        rem[active] = u[active] - v[active] * np.floor(u[active] / v[active] + 1e-15)
+        # If rem is within tolerance of v, it's 0
+        near_v = active & (np.abs(rem - v) <= tol)
+        rem = np.where(near_v, 0.0, rem)
+        u_new = np.where(active, v, u)
+        v_new = np.where(active, rem, v)
+        u, v = u_new, v_new
+    return _clean_zero(u)
+
+
+def _gcd_euclidean_complex(a: np.ndarray, b: np.ndarray, ct: float) -> np.ndarray:
+    """Vectorized Gaussian-integer Euclidean GCD for complex128 arrays."""
+    u, v = np.broadcast_arrays(a.astype(COMPLEX_DTYPE), b.astype(COMPLEX_DTYPE))
+    u = u.copy()
+    v = v.copy()
+    tol = np.maximum(np.abs(u), np.abs(v)) * max(ct, 1e-13)
+    for _ in range(256):
+        active = np.abs(v) > tol
+        if not np.any(active):
+            break
+        q = fuzz_complex_floor(u[active] / v[active], ct)
+        rem = u[active] - v[active] * q
+        u_new = u.copy()
+        v_new = v.copy()
+        u_new[active] = v[active]
+        v_new[active] = rem
+        u, v = u_new, v_new
+    # Normalize to first quadrant (re >= 0, im >= 0) when non-zero
+    for _ in range(4):
+        rot = (u.real < 0) | ((u.real == 0) & (u.imag < 0))
+        if not np.any(rot):
+            break
+        u = np.where(rot, u * 1j, u)
+    return _clean_complex_roundoff(u)
+
+
+def _dyadic_gcd_lcm(op: str, a: np.ndarray, b: np.ndarray, ct: float) -> np.ndarray:
+    """Dyadic ∨ (OR / GCD) and ∧ (AND / LCM) matching modern APL."""
+    aa, bb = np.broadcast_arrays(a, b)
+    if aa.size == 0:
+        return np.empty(aa.shape, dtype=NUM_DTYPE)
+
+    is_cplx = np.iscomplexobj(aa) or np.iscomplexobj(bb)
+    if not is_cplx:
+        # Fast boolean path when all values are 0 or 1
+        a_bool_ok = np.all(
+            fuzz_eq_array(aa, np.zeros((), dtype=NUM_DTYPE), ct).astype(bool)
+            | fuzz_eq_array(aa, np.ones((), dtype=NUM_DTYPE), ct).astype(bool)
+        )
+        b_bool_ok = np.all(
+            fuzz_eq_array(bb, np.zeros((), dtype=NUM_DTYPE), ct).astype(bool)
+            | fuzz_eq_array(bb, np.ones((), dtype=NUM_DTYPE), ct).astype(bool)
+        )
+        if a_bool_ok and b_bool_ok:
+            ba = fuzz_eq_array(aa, np.ones((), dtype=NUM_DTYPE), ct).astype(bool)
+            bb_b = fuzz_eq_array(bb, np.ones((), dtype=NUM_DTYPE), ct).astype(bool)
+            return (ba & bb_b if op == "∧" else ba | bb_b).astype(NUM_DTYPE)
+
+        g = _gcd_euclidean_real(aa, bb, ct)
+        if op == "∨":
+            return g
+        # LCM: |a * b| / gcd(a, b), with 0 if gcd == 0
+        safe_g = np.where(g == 0.0, 1.0, g)
+        res = np.where(g == 0.0, 0.0, np.abs((aa / safe_g) * bb))
+        return _clean_zero(res)
+
+    g = _gcd_euclidean_complex(aa, bb, ct)
+    if op == "∨":
+        return g
+    zero_g = g == 0
+    safe_g = np.where(zero_g, 1.0 + 0.0j, g)
+    res = np.where(zero_g, 0.0 + 0.0j, (aa / safe_g) * bb)
+    return _clean_complex_roundoff(res)

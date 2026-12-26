@@ -464,3 +464,230 @@ def _solve_linear(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     res = np.where(np.abs(res) < 1e-15, 0.0, res)
     res = np.where(res == 0.0, 0.0, res)
     return res
+
+
+# ---------------------------------------------------------------------------
+# Modern Flat-Array APL Primitives: ≢, ≡, ⊢, ⊣, ⍸, ∪, ∩, ~ (dyadic), ⍷
+# ---------------------------------------------------------------------------
+
+
+def apply_tally(rhs: AplValue) -> AplValue:
+    """Monadic `≢ x` (Tally): leading-axis length (1 for scalar, shape[0] otherwise)."""
+    return AplValue.scalar_num(1 if rhs.rank == 0 else rhs.shape[0])
+
+
+def apply_depth(rhs: AplValue) -> AplValue:
+    """Monadic `≡ x` (Depth): 0 for flat scalar, 1 for flat array of rank >= 1."""
+    return AplValue.scalar_num(0 if rhs.rank == 0 else 1)
+
+
+def apply_match(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
+    """Dyadic `a ≡ b` (Match): scalar 1 iff shapes, types, and all elements match."""
+    if lhs.shape != rhs.shape or lhs.is_char != rhs.is_char:
+        return AplValue.scalar_num(0.0)
+    if lhs.size == 0:
+        return AplValue.scalar_num(1.0)
+    if lhs.is_char:
+        return AplValue.scalar_num(1.0 if bool(np.array_equal(lhs.arr, rhs.arr)) else 0.0)
+    eq = fuzz_eq_array(lhs.arr, rhs.arr, env.ct).astype(bool)
+    return AplValue.scalar_num(1.0 if bool(np.all(eq)) else 0.0)
+
+
+def apply_not_match(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
+    """Dyadic `a ≢ b` (Not Match): 1 - (a ≡ b)."""
+    matched = apply_match(lhs, rhs, env).arr.item()
+    return AplValue.scalar_num(0.0 if matched == 1.0 else 1.0)
+
+
+def apply_where(rhs: AplValue, env: Env) -> AplValue:
+    """Monadic `⍸ x` (Where): indices of positive integer counts in `x`.
+
+    - Rank 1 (vector): 1D vector of env.io-based indices (repeating index i count[i] times).
+    - Rank >= 2 (flat-array representation): 2D (k, rank) coordinate matrix in env.io-origin.
+    - Scalar: treated as 1-element count -> empty vector (0,) if 0, or repeated `io`.
+    """
+    counts = rhs.as_int_array(env.ct)
+    if counts.size > 0 and np.any(counts < 0):
+        raise AplDomainError("where argument must be non-negative integers")
+
+    if rhs.rank == 0:
+        c = int(counts.item())
+        return AplValue.from_array_unchecked(np.full((c,), float(env.io), dtype=NUM_DTYPE))
+
+    if rhs.rank == 1:
+        idx = np.arange(rhs.shape[0], dtype=NUM_DTYPE) + float(env.io)
+        res = np.repeat(idx, counts)
+        return AplValue.from_array_unchecked(res)
+
+    # Rank >= 2: flat (k, rank) coordinate matrix matching np.argwhere + env.io
+    nz_coords = np.argwhere(counts > 0)
+    if nz_coords.size == 0:
+        return AplValue.empty_num((0, rhs.rank))
+    nz_counts = counts[tuple(nz_coords.T)]
+    repeated = np.repeat(nz_coords, nz_counts, axis=0)
+    return AplValue.from_array_unchecked((repeated + env.io).astype(NUM_DTYPE))
+
+
+def apply_interval_index(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
+    """Dyadic `bins ⍸ x` (Interval Index): vectorized np.searchsorted with Lio & Lct."""
+    if lhs.rank != 1:
+        raise AplRankError("interval index left argument must be a sorted vector")
+    if lhs.is_char != rhs.is_char:
+        raise AplDomainError("interval index operands must have the same type")
+    if rhs.size == 0:
+        return AplValue.empty_num(rhs.shape)
+
+    if lhs.is_char:
+        bins = lhs.arr
+        vals = rhs.arr.ravel()
+        pos = np.searchsorted(bins, vals, side="right") + (env.io - 1)
+        return AplValue.from_array_unchecked(pos.astype(NUM_DTYPE).reshape(rhs.shape))
+
+    bins = lhs.require_real(env.ct)
+    vals = rhs.require_real(env.ct).ravel()
+    pos = np.searchsorted(bins, vals, side="right")
+    ct = env.ct
+    if ct > 0.0 and bins.size > 0:
+        in_b = pos < bins.size
+        if np.any(in_b):
+            near_next = fuzz_eq_array(vals[in_b], bins[pos[in_b]], ct).astype(bool)
+            pos_idx = np.flatnonzero(in_b)[near_next]
+            pos[pos_idx] += 1
+    out = (pos + (env.io - 1)).astype(NUM_DTYPE).reshape(rhs.shape)
+    return AplValue.from_array_unchecked(out)
+
+
+def _unique_1d_indices(arr: np.ndarray, is_char: bool, ct: float) -> np.ndarray:
+    """Return first-appearance indices of unique elements in a 1D array."""
+    n = arr.size
+    if n <= 1:
+        return np.arange(n, dtype=np.intp)
+    if is_char or ct == 0.0:
+        _, first_idx = np.unique(arr, return_index=True)
+        first_idx.sort()
+        return first_idx
+
+    # Numeric with ct > 0: check real or complex
+    if np.iscomplexobj(arr):
+        keep: List[int] = []
+        for idx in range(n):
+            if not keep or not np.any(fuzz_eq_array(arr[idx], arr[keep], ct).astype(bool)):
+                keep.append(idx)
+        return np.array(keep, dtype=np.intp)
+
+    # Real float64 with ct > 0: sort once to cluster fuzz-equal values cleanly
+    order = np.argsort(arr, kind="mergesort")
+    sorted_vals = arr[order]
+    adj_eq = fuzz_eq_array(sorted_vals[:-1], sorted_vals[1:], ct).astype(bool)
+    if not np.any(adj_eq):
+        # All distinct!
+        return np.arange(n, dtype=np.intp)
+    # Representative of each fuzz-equal cluster is the element with minimum original index
+    reps: List[int] = []
+    start = 0
+    while start < n:
+        end = start
+        while end < n - 1 and adj_eq[end]:
+            end += 1
+        reps.append(int(order[start : end + 1].min()))
+        start = end + 1
+    reps.sort()
+    return np.array(reps, dtype=np.intp)
+
+
+def apply_unique(rhs: AplValue, env: Env) -> AplValue:
+    """Monadic `∪ x` (Unique): unique major cells in first-appearance order."""
+    if rhs.rank == 0:
+        return AplValue.from_array_unchecked(rhs.arr.reshape((1,)).copy())
+    if rhs.shape[0] == 0:
+        return rhs
+
+    if rhs.rank == 1:
+        idx = _unique_1d_indices(rhs.arr, rhs.is_char, env.ct)
+        return AplValue.from_array_unchecked(rhs.arr[idx].copy())
+
+    # Rank >= 2: deduplicate major cells (axis 0)
+    n = rhs.shape[0]
+    flat_rows = rhs.arr.reshape((n, -1))
+    if rhs.is_char or env.ct == 0.0:
+        _, first_idx = np.unique(flat_rows, axis=0, return_index=True)
+        first_idx.sort()
+        return AplValue.from_array_unchecked(rhs.arr[first_idx].copy())
+
+    keep: List[int] = []
+    for i in range(n):
+        row = flat_rows[i]
+        dup = False
+        for k in keep:
+            if np.all(fuzz_eq_array(row, flat_rows[k], env.ct).astype(bool)):
+                dup = True
+                break
+        if not dup:
+            keep.append(i)
+    return AplValue.from_array_unchecked(rhs.arr[keep].copy())
+
+
+def apply_union(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
+    """Dyadic `a ∪ b` (Union): elements of `a` followed by unique elements of `b` not in `a`."""
+    if lhs.rank > 1 or rhs.rank > 1:
+        raise AplRankError("union requires scalar or vector operands")
+    if lhs.is_char != rhs.is_char:
+        raise AplDomainError("cannot form union of character and numeric arrays")
+
+    a_vec = AplValue.from_array_unchecked(lhs.arr.reshape((-1,)).copy())
+    b_vec = AplValue.from_array_unchecked(rhs.arr.reshape((-1,)).copy())
+    b_uniq = apply_unique(b_vec, env)
+    in_a = apply_membership(b_uniq, a_vec, env).arr.astype(bool)
+    extra = b_uniq.arr[~in_a]
+    dtype = a_vec.arr.dtype if a_vec.is_char else np.result_type(a_vec.arr.dtype, extra.dtype)
+    res = np.concatenate((a_vec.arr.astype(dtype, copy=False), extra.astype(dtype, copy=False)))
+    return AplValue.from_array_unchecked(res) if a_vec.is_char else AplValue.from_numeric_array(res)
+
+
+def apply_intersection(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
+    """Dyadic `a ∩ b` (Intersection): elements of `a` that occur in `b`."""
+    if lhs.rank > 1 or rhs.rank > 1:
+        raise AplRankError("intersection requires scalar or vector operands")
+    a_vec = AplValue.from_array_unchecked(lhs.arr.reshape((-1,)).copy())
+    mask = apply_membership(a_vec, rhs, env).arr.astype(bool)
+    return AplValue.from_array_unchecked(a_vec.arr[mask].copy())
+
+
+def apply_without(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
+    """Dyadic `a ~ b` (Without / Set Difference): elements of `a` not in `b`."""
+    if lhs.rank > 1:
+        raise AplRankError("without left argument must be scalar or vector")
+    a_vec = AplValue.from_array_unchecked(lhs.arr.reshape((-1,)).copy())
+    mask = ~apply_membership(a_vec, rhs, env).arr.astype(bool)
+    return AplValue.from_array_unchecked(a_vec.arr[mask].copy())
+
+
+def apply_find(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
+    """Dyadic `needle ⍷ haystack` (Find): vectorized sliding-window subarray match."""
+    if rhs.size == 0:
+        return AplValue.empty_num(rhs.shape)
+    if lhs.is_char != rhs.is_char:
+        return AplValue.from_array_unchecked(np.zeros(rhs.shape, dtype=NUM_DTYPE))
+    if lhs.rank > rhs.rank:
+        return AplValue.from_array_unchecked(np.zeros(rhs.shape, dtype=NUM_DTYPE))
+
+    # Left-pad needle shape with leading 1s to match haystack rank
+    pad_dims = rhs.rank - lhs.rank
+    needle = lhs.arr.reshape((1,) * pad_dims + lhs.shape)
+    hay = rhs.arr
+
+    if any(n_d > h_d for n_d, h_d in zip(needle.shape, hay.shape)):
+        return AplValue.from_array_unchecked(np.zeros(rhs.shape, dtype=NUM_DTYPE))
+    if needle.size == 0:
+        return AplValue.from_array_unchecked(np.ones(rhs.shape, dtype=NUM_DTYPE))
+
+    windows = np.lib.stride_tricks.sliding_window_view(hay, needle.shape)
+    win_axes = tuple(range(hay.ndim, windows.ndim))
+    if lhs.is_char:
+        matches = np.all(windows == needle, axis=win_axes)
+    else:
+        matches = np.all(fuzz_eq_array(windows, needle, env.ct).astype(bool), axis=win_axes)
+
+    out = np.zeros(rhs.shape, dtype=NUM_DTYPE)
+    out[tuple(slice(0, s) for s in matches.shape)] = matches.astype(NUM_DTYPE)
+    return AplValue.from_array_unchecked(out)

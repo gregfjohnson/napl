@@ -84,7 +84,7 @@ OVERSTRIKE_TABLE: Dict[Tuple[str, str], Tuple[TokenKind, str]] = {
     ("C", "J"): (TokenKind.OP, "⍝"),       # comment (handled specially)
 }
 
-# Single-character touchtype mappings
+# Single-character touchtype ASCII + Unicode APL mappings
 SINGLE_CHAR_TABLE: Dict[str, Tuple[TokenKind, str]] = {
     # Operators mapped from uppercase letters (matching aplette ascii_input.c)
     "R": (TokenKind.OP, "⍴"),
@@ -102,7 +102,7 @@ SINGLE_CHAR_TABLE: Dict[str, Tuple[TokenKind, str]] = {
     "E": (TokenKind.OP, "∈"),
     "B": (TokenKind.OP, "⊥"),
     "G": (TokenKind.DEL, "∇"),
-    # Non-letter single-char symbols
+    # Non-letter ASCII single-char symbols
     "{": (TokenKind.ASSIGN, "←"),
     "}": (TokenKind.BRANCH, "→"),
     "$": (TokenKind.OP, "≤"),
@@ -130,6 +130,53 @@ SINGLE_CHAR_TABLE: Dict[str, Tuple[TokenKind, str]] = {
     "]": (TokenKind.RBKT, "]"),
     ";": (TokenKind.SEMI, ";"),
     ":": (TokenKind.COLON, ":"),
+    # Unicode APL front-end (classic + modern flat-array primitives)
+    "←": (TokenKind.ASSIGN, "←"),
+    "→": (TokenKind.BRANCH, "→"),
+    "∇": (TokenKind.DEL, "∇"),
+    "⍞": (TokenKind.QQUAD, "⍞"),
+    "∘": (TokenKind.JOT, "∘"),
+    "⌿": (TokenKind.SLASHBAR, "⌿"),
+    "⍀": (TokenKind.BSLASHBAR, "⍀"),
+    "×": (TokenKind.OP, "×"),
+    "÷": (TokenKind.OP, "÷"),
+    "≤": (TokenKind.OP, "≤"),
+    "≥": (TokenKind.OP, "≥"),
+    "≠": (TokenKind.OP, "≠"),
+    "∧": (TokenKind.OP, "∧"),
+    "∨": (TokenKind.OP, "∨"),
+    "⍲": (TokenKind.OP, "⍲"),
+    "⍱": (TokenKind.OP, "⍱"),
+    "⌊": (TokenKind.OP, "⌊"),
+    "⌈": (TokenKind.OP, "⌈"),
+    "⍟": (TokenKind.OP, "⍟"),
+    "○": (TokenKind.OP, "○"),
+    "⍴": (TokenKind.OP, "⍴"),
+    "⍳": (TokenKind.OP, "⍳"),
+    "↑": (TokenKind.OP, "↑"),
+    "↓": (TokenKind.OP, "↓"),
+    "∈": (TokenKind.OP, "∈"),
+    "⌽": (TokenKind.OP, "⌽"),
+    "⊖": (TokenKind.OP, "⊖"),
+    "⍉": (TokenKind.OP, "⍉"),
+    "⊥": (TokenKind.OP, "⊥"),
+    "⊤": (TokenKind.OP, "⊤"),
+    "⌹": (TokenKind.OP, "⌹"),
+    "⍋": (TokenKind.OP, "⍋"),
+    "⍒": (TokenKind.OP, "⍒"),
+    "⍕": (TokenKind.OP, "⍕"),
+    "⍎": (TokenKind.OP, "⍎"),
+    "⌶": (TokenKind.OP, "⌶"),
+    # Modern flat-array primitives
+    "≢": (TokenKind.OP, "≢"),
+    "≡": (TokenKind.OP, "≡"),
+    "⍸": (TokenKind.OP, "⍸"),
+    "⍪": (TokenKind.OP, "⍪"),
+    "∪": (TokenKind.OP, "∪"),
+    "∩": (TokenKind.OP, "∩"),
+    "⍷": (TokenKind.OP, "⍷"),
+    "⊢": (TokenKind.OP, "⊢"),
+    "⊣": (TokenKind.OP, "⊣"),
 }
 
 # Uppercase letters claimed by aplette touchtype operators (cannot appear in idents)
@@ -236,17 +283,17 @@ def _starts_number(line: str, idx: int) -> bool:
     ch = line[idx]
     return (
         ("0" <= ch <= "9")
-        or ch == "`"
+        or ch in ("`", "¯")
         or (ch == "." and idx + 1 < n and "0" <= line[idx + 1] <= "9")
     )
 
 
 def _scan_real_number(line: str, start: int) -> Tuple[float, int]:
-    """Scan one real APL numeric literal matching aplette/source/parser/getnum.c."""
+    """Scan one real APL numeric literal (` or ¯ high-minus)."""
     n = len(line)
     i = start
     neg = False
-    if i < n and line[i] == "`":
+    if i < n and line[i] in ("`", "¯"):
         neg = True
         i += 1
 
@@ -275,7 +322,7 @@ def _scan_real_number(line: str, start: int) -> Tuple[float, int]:
         e_pos = i
         j = i + 1
         exp_neg = False
-        if j < n and line[j] == "`":
+        if j < n and line[j] in ("`", "¯"):
             exp_neg = True
             j += 1
         exp_digits_start = j
@@ -386,6 +433,10 @@ def tokenize(line: str) -> List[Token]:
             i += 3
             continue
 
+        # 1b. Unicode APL comment lamp `⍝` skips to end of line
+        if ch == "⍝":
+            break
+
         # 2. String literal
         if ch == "'":
             val, next_i = _scan_string(line, i)
@@ -393,27 +444,17 @@ def tokenize(line: str) -> List[Token]:
             i = next_i
             continue
 
-        # 3. Numeric literal: digit, high-minus `, or decimal point followed by digit
-        if (
-            ("0" <= ch <= "9")
-            or ch == "`"
-            or (ch == "." and i + 1 < n and "0" <= line[i + 1] <= "9")
-        ):
+        # 3. Numeric literal: digit, high-minus (` or ¯), or decimal point + digit
+        if _starts_number(line, i):
             num_start = i
-            nums: List[float] = []
+            nums: List[float | complex] = []
             while True:
                 val, i = _scan_number(line, i)
                 nums.append(val)
-                # Peek past whitespace for another adjacent numeric literal
                 j = i
                 while j < n and line[j] in (" ", "\t"):
                     j += 1
-                if j < n and (
-                    ("0" <= line[j] <= "9")
-                    or line[j] == "`"
-                    or (line[j] == "." and j + 1 < n and "0" <= line[j + 1] <= "9")
-                ):
-                    # Ensure not an overstrike like `1 @ ...` (can't happen since j is digit/backtick/dot)
+                if _starts_number(line, j):
                     i = j
                     continue
                 break
@@ -425,14 +466,21 @@ def tokenize(line: str) -> List[Token]:
             raw_tokens.append(Token(TokenKind.VALUE, apl_val, num_start))
             continue
 
-        # 4. Quad variable or quad function starting with 'L'
-        if ch == "L":
+        # 4. Quad variable or quad function starting with 'L' or Unicode '⎕'
+        if ch in ("L", "⎕"):
             q_start = i
+            is_unicode_quad = ch == "⎕"
             i += 1
             suffix_start = i
-            while i < n and _is_quad_alpha(line[i]):
-                i += 1
-            suffix = line[suffix_start:i]
+            if is_unicode_quad:
+                # Unicode ⎕ accepts standard uppercase/lowercase quad names (e.g. ⎕IO, ⎕CT)
+                while i < n and (("a" <= line[i] <= "z") or ("A" <= line[i] <= "Z")):
+                    i += 1
+                suffix = line[suffix_start:i].lower()
+            else:
+                while i < n and _is_quad_alpha(line[i]):
+                    i += 1
+                suffix = line[suffix_start:i]
             if not suffix:
                 raw_tokens.append(Token(TokenKind.QUAD, "⎕", q_start))
             elif suffix in QUAD_VARS:
@@ -440,7 +488,7 @@ def tokenize(line: str) -> List[Token]:
             elif suffix in QUAD_FUNCS:
                 raw_tokens.append(Token(TokenKind.QFUNC, suffix, q_start))
             else:
-                raise AplSyntaxError(f"unknown quad name 'L{suffix}' at column {q_start}")
+                raise AplSyntaxError(f"unknown quad name '{ch}{suffix}' at column {q_start}")
             continue
 
         # 5. Identifier (untyped — zero symbol-table lookup!)
