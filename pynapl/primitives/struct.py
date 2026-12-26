@@ -237,10 +237,7 @@ def apply_rotate(
 
     # Elementwise per-slice rotation along `ax`
     moved = np.moveaxis(rhs.arr, ax, -1).copy()
-    shifts_flat = [int(round(float(x))) for x in lhs.arr.ravel()]
-    # Validate all shifts are ints
-    from ..fuzz import fuzz_to_int
-    shifts_flat = [fuzz_to_int(float(x), env.ct) for x in lhs.arr.ravel()]
+    shifts_flat = lhs.as_int_array(env.ct).ravel().tolist()
 
     reshaped = moved.reshape((-1, dim))
     for row_idx, s in enumerate(shifts_flat):

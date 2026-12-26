@@ -242,14 +242,12 @@ def _normalize_index_slots(
             idx_arrays.append(np.arange(dim, dtype=np.intp))
             out_shape_parts.append(dim)
         else:
-            slot.require_numeric()
-            flat_ints = [fuzz_to_int(float(x), env.ct) - env.io for x in slot.arr.ravel()]
-            for k in flat_ints:
-                if k < 0 or k >= dim:
-                    raise AplIndexError(
-                        f"index {k + env.io} out of bounds for axis {ax + env.io} of length {dim}"
-                    )
-            arr_i = np.array(flat_ints, dtype=np.intp).reshape(slot.shape)
+            arr_i = slot.as_int_array(env.ct) - env.io
+            if arr_i.size > 0 and np.any((arr_i < 0) | (arr_i >= dim)):
+                bad = int(arr_i[(arr_i < 0) | (arr_i >= dim)][0])
+                raise AplIndexError(
+                    f"index {bad + env.io} out of bounds for axis {ax + env.io} of length {dim}"
+                )
             idx_arrays.append(arr_i)
             out_shape_parts.extend(slot.shape)
 

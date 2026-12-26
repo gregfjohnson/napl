@@ -60,10 +60,25 @@ def resolve_axis(axis_val: Optional[AplValue], rank: int, default_axis: int, env
     return idx
 
 
+_NP_REDUCE_UFUNC = {
+    "+": np.add,
+    "×": np.multiply,
+    "⌊": np.minimum,
+    "⌈": np.maximum,
+}
+
+
+def _clean_zero(arr: np.ndarray) -> np.ndarray:
+    arr = np.asarray(arr, dtype=NUM_DTYPE)
+    if arr.size == 0:
+        return arr
+    return np.where(arr == 0.0, 0.0, arr)
+
+
 def apply_reduce(
     op: str, rhs: AplValue, *, axis_val: Optional[AplValue], default_axis: int, env: Env
 ) -> AplValue:
-    """Right-to-left reduction f/ (or f⌿, or f/[k])."""
+    """Right-to-left reduction f/ (or f⌿, or f/[k]) with vectorized NumPy fast paths."""
     if op not in SCALAR_DYADIC_OPS:
         raise AplSyntaxError(f"reduction requires scalar dyadic primitive, got {op!r}")
     if rhs.rank == 0:
@@ -87,7 +102,24 @@ def apply_reduce(
         arr = np.squeeze(rhs.arr, axis=axis).copy()
         return AplValue.from_array_unchecked(arr)
 
-    # Fold strictly right-to-left: x[0] f (x[1] f (... f x[n-1]))
+    # Vectorized C-speed NumPy fast paths for numeric associative/alternating ops
+    if rhs.is_numeric:
+        if op in _NP_REDUCE_UFUNC:
+            res = _NP_REDUCE_UFUNC[op].reduce(rhs.arr, axis=axis)
+            return AplValue.from_array_unchecked(_clean_zero(np.array(res, dtype=NUM_DTYPE)))
+        if op == "-":
+            # Right-to-left alternating sum: a[0] - a[1] + a[2] - ...
+            signs = np.ones(n, dtype=NUM_DTYPE)
+            signs[1::2] = -1.0
+            sign_shape = (1,) * axis + (n,) + (1,) * (rhs.rank - axis - 1)
+            res = np.sum(rhs.arr * signs.reshape(sign_shape), axis=axis)
+            return AplValue.from_array_unchecked(_clean_zero(np.array(res, dtype=NUM_DTYPE)))
+        if op in ("∧", "∨"):
+            b = rhs.as_bool_array(env.ct)
+            res = (np.logical_and if op == "∧" else np.logical_or).reduce(b, axis=axis)
+            return AplValue.from_array_unchecked(np.array(res, dtype=NUM_DTYPE))
+
+    # General exact APL right-to-left fold
     acc = AplValue.from_array_unchecked(np.take(rhs.arr, n - 1, axis=axis).copy())
     for k in range(n - 2, -1, -1):
         elem = AplValue.from_array_unchecked(np.take(rhs.arr, k, axis=axis).copy())
@@ -98,10 +130,7 @@ def apply_reduce(
 def apply_scan(
     op: str, rhs: AplValue, *, axis_val: Optional[AplValue], default_axis: int, env: Env
 ) -> AplValue:
-    """Prefix scan f\\ (or f⍀, or f\\[k]).
-
-    In APL, (f\\ x)[k] == f/ x[0..k] (evaluated right-to-left for each prefix!).
-    """
+    """Prefix scan f\\ (or f⍀, or f\\[k]) with O(N) vectorized NumPy fast paths."""
     if op not in SCALAR_DYADIC_OPS:
         raise AplSyntaxError(f"scan requires scalar dyadic primitive, got {op!r}")
     if rhs.rank == 0:
@@ -116,11 +145,26 @@ def apply_scan(
     if n == 0:
         return AplValue.empty_num(rhs.shape)
 
-    # Move target axis to 0 for clean slice-based prefix reduction
-    moved = np.moveaxis(rhs.arr, axis, 0)
-    out_dtype = NUM_DTYPE
-    results = np.empty(moved.shape, dtype=out_dtype)
+    # O(N) C-speed NumPy accumulate fast paths for numeric associative/alternating ops
+    if rhs.is_numeric:
+        if op in _NP_REDUCE_UFUNC:
+            res = _NP_REDUCE_UFUNC[op].accumulate(rhs.arr, axis=axis)
+            return AplValue.from_array_unchecked(_clean_zero(np.array(res, dtype=NUM_DTYPE)))
+        if op == "-":
+            # (-\ x)[k] == sum_{j=0..k} (-1)^j * x[j]
+            signs = np.ones(n, dtype=NUM_DTYPE)
+            signs[1::2] = -1.0
+            sign_shape = (1,) * axis + (n,) + (1,) * (rhs.rank - axis - 1)
+            res = np.cumsum(rhs.arr * signs.reshape(sign_shape), axis=axis)
+            return AplValue.from_array_unchecked(_clean_zero(np.array(res, dtype=NUM_DTYPE)))
+        if op in ("∧", "∨"):
+            b = rhs.as_bool_array(env.ct)
+            res = (np.logical_and if op == "∧" else np.logical_or).accumulate(b, axis=axis)
+            return AplValue.from_array_unchecked(np.array(res, dtype=NUM_DTYPE))
 
+    # General exact APL prefix reduction for non-associative ops
+    moved = np.moveaxis(rhs.arr, axis, 0)
+    results = np.empty(moved.shape, dtype=NUM_DTYPE)
     for k in range(n):
         prefix = AplValue.from_array_unchecked(moved[: k + 1].copy())
         reduced = apply_reduce(op, prefix, axis_val=None, default_axis=0, env=env)

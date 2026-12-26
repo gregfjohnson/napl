@@ -148,35 +148,48 @@ def apply_scalar_monadic(op: str, rhs: AplValue, env: Env) -> AplValue:
 
 
 def _dyadic_power(a: np.ndarray, b: np.ndarray, ct: float) -> np.ndarray:
-    """Elementwise power matching aplette/source/scalar_dyadic/ex_pwr.c."""
+    """Vectorized elementwise power matching aplette/source/scalar_dyadic/ex_pwr.c."""
     aa, bb = np.broadcast_arrays(a, b)
+    if aa.size == 0:
+        return np.empty(aa.shape, dtype=NUM_DTYPE)
+
     out = np.empty(aa.shape, dtype=NUM_DTYPE)
-    it = np.nditer([aa, bb, out], op_flags=[["readonly"], ["readonly"], ["writeonly"]])
-    for x_arr, y_arr, z_arr in it:
-        x = float(x_arr)
-        y = float(y_arr)
-        if x > 0.0:
-            val = y * math.log(x)
-            if val >= _MAX_EXP:
+    pos = aa > 0.0
+    zero = aa == 0.0
+    neg = aa < 0.0
+
+    # Positive base: x ** y with overflow guard
+    if np.any(pos):
+        xp = aa[pos]
+        yp = bb[pos]
+        with np.errstate(over="ignore", under="ignore"):
+            if np.any(yp * np.log(xp) >= _MAX_EXP):
                 raise AplLimitError("power overflow")
-            z_arr[...] = math.pow(x, y)
-        elif x == 0.0:
-            if y == 0.0:
-                z_arr[...] = 1.0
-            elif y > 0.0:
-                z_arr[...] = 0.0
-            else:
-                raise AplDomainError("zero raised to negative power")
-        else:
-            r = round(y)
-            if abs(y - r) <= ct or (ct == 0.0 and y == r):
-                val = y * math.log(abs(x))
-                if val >= _MAX_EXP:
-                    raise AplLimitError("power overflow")
-                mag = math.exp(val)
-                z_arr[...] = -mag if (int(r) % 2 != 0) else mag
-            else:
-                raise AplDomainError("negative base with non-integer exponent")
+            out[pos] = np.power(xp, yp)
+
+    # Zero base: 0 ** 0 == 1, 0 ** (+y) == 0, 0 ** (-y) -> DomainError
+    if np.any(zero):
+        yz = bb[zero]
+        if np.any(yz < 0.0):
+            raise AplDomainError("zero raised to negative power")
+        out[zero] = np.where(yz == 0.0, 1.0, 0.0)
+
+    # Negative base: requires integer exponent within tolerance
+    if np.any(neg):
+        xn = aa[neg]
+        yn = bb[neg]
+        r = np.rint(yn)
+        int_ok = (yn == r) if ct == 0.0 else (np.abs(yn - r) <= ct)
+        if not np.all(int_ok):
+            raise AplDomainError("negative base with non-integer exponent")
+        axn = np.abs(xn)
+        with np.errstate(over="ignore", under="ignore"):
+            if np.any(yn * np.log(axn) >= _MAX_EXP):
+                raise AplLimitError("power overflow")
+            mag = np.power(axn, yn)
+        odd = (r.astype(np.int64) & 1) != 0
+        out[neg] = np.where(odd, -mag, mag)
+
     return _clean_zero(out)
 
 
@@ -190,21 +203,19 @@ def _dyadic_log(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 def _dyadic_residue(m: np.ndarray, x: np.ndarray, ct: float) -> np.ndarray:
-    """Elementwise APL residue (m | x) matching aplette/source/scalar_dyadic/ex_mod.c."""
+    """Vectorized APL residue (m | x) matching aplette/source/scalar_dyadic/ex_mod.c."""
     mm, xx = np.broadcast_arrays(m, x)
-    out = np.empty(mm.shape, dtype=NUM_DTYPE)
-    it = np.nditer([mm, xx, out], op_flags=[["readonly"], ["readonly"], ["writeonly"]])
-    for m_arr, x_arr, z_arr in it:
-        d1 = float(m_arr)
-        d2 = float(x_arr)
-        if d1 == 0.0:
-            z_arr[...] = d2
-        else:
-            r = d2 - d1 * math.floor(_MIN_FLOAT32 + d2 / d1)
-            if abs(r) < ct or abs(r - d1) < ct or r == d1:
-                r = 0.0
-            z_arr[...] = 0.0 if r == 0.0 else r
-    return out
+    if mm.size == 0:
+        return np.empty(mm.shape, dtype=NUM_DTYPE)
+
+    zero_m = mm == 0.0
+    safe_m = np.where(zero_m, 1.0, mm)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        r = xx - safe_m * np.floor(_MIN_FLOAT32 + xx / safe_m)
+    zero_r = (np.abs(r) < ct) | (np.abs(r - safe_m) < ct) | (r == safe_m)
+    r = np.where(zero_r, 0.0, r)
+    out = np.where(zero_m, xx, r).astype(NUM_DTYPE)
+    return _clean_zero(out)
 
 
 def _dyadic_binomial(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -215,7 +226,6 @@ def _dyadic_binomial(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     for a_arr, b_arr, z_arr in it:
         av = float(a_arr)
         bv = float(b_arr)
-        # Fast exact integer path
         if av == math.floor(av) and bv == math.floor(bv):
             ai = int(av)
             bi = int(bv)
@@ -225,7 +235,6 @@ def _dyadic_binomial(a: np.ndarray, b: np.ndarray) -> np.ndarray:
                 else:
                     z_arr[...] = float(math.comb(bi, ai))
                 continue
-        # General gamma path: gamma(b+1) / (gamma(a+1) * gamma(b-a+1))
         ba = bv - av
         neg_int_a = av < 0.0 and av == math.floor(av)
         neg_int_b = bv < 0.0 and bv == math.floor(bv)
@@ -249,74 +258,88 @@ def _dyadic_binomial(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return _clean_zero(out)
 
 
+def _apply_circular_code(fn_code: int, x: np.ndarray) -> np.ndarray:
+    """Vectorized circular/trig function for a single integer function code -7..7."""
+    if fn_code == 0:
+        v = 1.0 - x * x
+        if np.any(v < 0.0):
+            raise AplDomainError("square root of negative number")
+        res = np.sqrt(v)
+    elif fn_code == 1:
+        res = np.sin(x)
+    elif fn_code == 2:
+        res = np.cos(x)
+    elif fn_code == 3:
+        c = np.cos(x)
+        s = np.sin(x)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            res = np.where(c == 0.0, math.exp(_MAX_EXP), s / c)
+    elif fn_code == 4:
+        res = np.sqrt(1.0 + x * x)
+    elif fn_code == 5:
+        if np.any((x < -_MAX_EXP) | (x > _MAX_EXP)):
+            raise AplLimitError("input range overflow")
+        res = np.sinh(x)
+    elif fn_code == 6:
+        if np.any((x < -_MAX_EXP) | (x > _MAX_EXP)):
+            raise AplLimitError("input range overflow")
+        res = np.cosh(x)
+    elif fn_code == 7:
+        res = np.tanh(x)
+    elif fn_code == -1:
+        if np.any((x < -1.0) | (x > 1.0)):
+            raise AplLimitError("range for arc sin is -1 to +1")
+        res = np.arcsin(x)
+    elif fn_code == -2:
+        if np.any((x < -1.0) | (x > 1.0)):
+            raise AplLimitError("range for arc cos is -1 to +1")
+        res = np.arccos(x)
+    elif fn_code == -3:
+        res = np.arctan(x)
+    elif fn_code == -4:
+        v = x * x - 1.0
+        if np.any(v < 0.0):
+            raise AplDomainError("square root of negative number")
+        res = np.sqrt(v)
+    elif fn_code == -5:
+        res = np.arcsinh(x)
+    elif fn_code == -6:
+        if np.any(x < 1.0):
+            raise AplLimitError("range limit for arc cosh is 1")
+        res = np.arccosh(x)
+    elif fn_code == -7:
+        if np.any((x < -1.0) | (x > 1.0)):
+            raise AplLimitError("range for arc tanh is -1 to +1")
+        with np.errstate(divide="ignore"):
+            res = np.arctanh(x)
+    else:
+        raise AplDomainError("range for circular functions is -7 to +7")
+    return _clean_zero(np.asarray(res, dtype=NUM_DTYPE))
+
+
 def _dyadic_circular(k: np.ndarray, x: np.ndarray, ct: float) -> np.ndarray:
-    """Elementwise circular/trig function k ○ x matching aplette/source/scalar_dyadic/ex_cir.c."""
+    """Vectorized circular/trig function k ○ x matching aplette/source/scalar_dyadic/ex_cir.c."""
     kk, xx = np.broadcast_arrays(k, x)
+    if kk.size == 0:
+        return np.empty(kk.shape, dtype=NUM_DTYPE)
+
+    # Fast path: scalar k (99% of calls, e.g. `1 O radians`)
+    if k.size == 1:
+        code = fuzz_to_int(float(k.reshape(())), ct)
+        return _apply_circular_code(code, xx)
+
+    # General vectorized dispatch grouped by unique integer codes
+    rounded = np.rint(kk)
+    if not np.all(np.isfinite(kk)) or not np.all(
+        (kk == rounded) if ct == 0.0 else (np.abs(kk - rounded) <= np.maximum(np.abs(kk), np.abs(rounded)) * ct)
+    ):
+        raise AplDomainError("circular left argument must be integer")
+    codes = rounded.astype(np.int64)
     out = np.empty(kk.shape, dtype=NUM_DTYPE)
-    it = np.nditer([kk, xx, out], op_flags=[["readonly"], ["readonly"], ["writeonly"]])
-    for k_arr, x_arr, z_arr in it:
-        fn_code = fuzz_to_int(float(k_arr), ct)
-        f = float(x_arr)
-
-        if fn_code == 0:
-            v = 1.0 - f * f
-            if v < 0.0:
-                raise AplDomainError("square root of negative number")
-            res = math.sqrt(v)
-        elif fn_code == 1:
-            res = math.sin(f)
-        elif fn_code == 2:
-            res = math.cos(f)
-        elif fn_code == 3:
-            c = math.cos(f)
-            res = math.exp(_MAX_EXP) if c == 0.0 else math.sin(f) / c
-        elif fn_code == 4:
-            res = math.sqrt(1.0 + f * f)
-        elif fn_code == 5:
-            if f < -_MAX_EXP or f > _MAX_EXP:
-                raise AplLimitError("input range overflow")
-            res = math.sinh(f)
-        elif fn_code == 6:
-            if f < -_MAX_EXP or f > _MAX_EXP:
-                raise AplLimitError("input range overflow")
-            res = math.cosh(f)
-        elif fn_code == 7:
-            res = math.tanh(f)
-        elif fn_code == -1:
-            if f < -1.0 or f > 1.0:
-                raise AplLimitError("range for arc sin is -1 to +1")
-            res = math.asin(f)
-        elif fn_code == -2:
-            if f < -1.0 or f > 1.0:
-                raise AplLimitError("range for arc cos is -1 to +1")
-            res = math.acos(f)
-        elif fn_code == -3:
-            res = math.atan(f)
-        elif fn_code == -4:
-            v = f * f - 1.0
-            if v < 0.0:
-                raise AplDomainError("square root of negative number")
-            res = math.sqrt(v)
-        elif fn_code == -5:
-            res = math.asinh(f)
-        elif fn_code == -6:
-            if f < 1.0:
-                raise AplLimitError("range limit for arc cosh is 1")
-            res = math.acosh(f)
-        elif fn_code == -7:
-            if f < -1.0 or f > 1.0:
-                raise AplLimitError("range for arc tanh is -1 to +1")
-            if f == 1.0:
-                res = math.inf
-            elif f == -1.0:
-                res = -math.inf
-            else:
-                res = math.atanh(f)
-        else:
-            raise AplDomainError("range for circular functions is -7 to +7")
-
-        z_arr[...] = 0.0 if res == 0.0 else res
-    return out
+    for code in np.unique(codes).tolist():
+        mask = codes == code
+        out[mask] = _apply_circular_code(int(code), xx[mask])
+    return _clean_zero(out)
 
 
 def apply_scalar_dyadic(op: str, lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:

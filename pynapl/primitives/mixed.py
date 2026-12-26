@@ -22,7 +22,7 @@ from ..errors import (
     AplLengthError,
     AplRankError,
 )
-from ..fuzz import fuzz_cmp
+from ..fuzz import fuzz_cmp, fuzz_eq_array
 from ..values import AplValue, CHAR_DTYPE, NUM_DTYPE
 from .operators import apply_inner_product, resolve_axis
 
@@ -77,7 +77,7 @@ def apply_iota_monadic(rhs: AplValue, env: Env) -> AplValue:
 
 
 def apply_iota_dyadic(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
-    """Dyadic `v ⍳ a`: first index in vector `v` matching each element of `a`."""
+    """Vectorized dyadic `v ⍳ a`: first index in vector `v` matching each element of `a`."""
     if lhs.rank != 1:
         raise AplRankError("dyadic iota left argument must be a vector")
     not_found = float(env.io + lhs.size)
@@ -85,13 +85,11 @@ def apply_iota_dyadic(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
     if rhs.size == 0:
         return AplValue.empty_num(rhs.shape)
 
-    # Mismatched char/num -> never found
-    if lhs.is_char != rhs.is_char:
+    if lhs.is_char != rhs.is_char or lhs.size == 0:
         return AplValue.from_array_unchecked(
             np.full(rhs.shape, not_found, dtype=NUM_DTYPE)
         )
 
-    out = np.empty(rhs.size, dtype=NUM_DTYPE)
     flat_r = rhs.arr.ravel()
 
     if lhs.is_char:
@@ -99,18 +97,54 @@ def apply_iota_dyadic(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
         for idx, ch in enumerate(lhs.arr.tolist()):
             if ch not in lookup:
                 lookup[ch] = float(env.io + idx)
-        for j, ch in enumerate(flat_r.tolist()):
-            out[j] = lookup.get(ch, not_found)
-    else:
-        ct = env.ct
-        lhs_list = lhs.arr.tolist()
-        for j, val in enumerate(flat_r.tolist()):
-            found = not_found
-            for idx, cand in enumerate(lhs_list):
-                if fuzz_cmp(val, cand, ct) == 0:
-                    found = float(env.io + idx)
-                    break
-            out[j] = found
+        out = np.fromiter(
+            (lookup.get(ch, not_found) for ch in flat_r.tolist()),
+            dtype=NUM_DTYPE,
+            count=flat_r.size,
+        )
+        return AplValue.from_array_unchecked(out.reshape(rhs.shape))
+
+    ct = env.ct
+    lhs_arr = lhs.arr
+    order = np.argsort(lhs_arr, kind="mergesort")
+    sorted_lhs = lhs_arr[order]
+
+    if ct == 0.0:
+        pos = np.searchsorted(sorted_lhs, flat_r, side="left")
+        in_bounds = pos < sorted_lhs.size
+        matched = np.zeros(flat_r.shape, dtype=bool)
+        matched[in_bounds] = sorted_lhs[pos[in_bounds]] == flat_r[in_bounds]
+        # Because mergesort is stable, sorted_lhs[pos] already holds the minimum original index!
+        out = np.full(flat_r.shape, not_found, dtype=NUM_DTYPE)
+        out[matched] = (order[pos[matched]] + env.io).astype(NUM_DTYPE)
+        return AplValue.from_array_unchecked(out.reshape(rhs.shape))
+
+    # Tolerant vectorized range search: all y fuzz-equal to x lie in [lo, hi)
+    # Using conservative bracket [x - tol_hi, x + tol_hi] with tol_hi = |x| * ct / (1 - ct)
+    scale = ct / (1.0 - ct) if ct < 1.0 else ct
+    abs_r = np.abs(flat_r)
+    margin = abs_r * scale * 1.0001
+    lo_idx = np.searchsorted(sorted_lhs, flat_r - margin, side="left")
+    hi_idx = np.searchsorted(sorted_lhs, flat_r + margin, side="right")
+
+    out = np.full(flat_r.shape, not_found, dtype=NUM_DTYPE)
+    # Fast vectorized path for the common case of exactly 1 candidate in [lo, hi)
+    single = (hi_idx - lo_idx) == 1
+    if np.any(single):
+        cand_pos = lo_idx[single]
+        is_eq = fuzz_eq_array(flat_r[single], sorted_lhs[cand_pos], ct).astype(bool)
+        s_indices = np.flatnonzero(single)
+        hit_idx = s_indices[is_eq]
+        out[hit_idx] = (order[cand_pos[is_eq]] + env.io).astype(NUM_DTYPE)
+
+    # Multi-candidate indices (duplicates or fuzz-close entries in lhs)
+    multi = np.flatnonzero((hi_idx - lo_idx) > 1)
+    for j in multi.tolist():
+        sl = sorted_lhs[lo_idx[j] : hi_idx[j]]
+        eq_mask = fuzz_eq_array(sl, flat_r[j], ct).astype(bool)
+        if np.any(eq_mask):
+            orig = order[lo_idx[j] : hi_idx[j]][eq_mask]
+            out[j] = float(int(orig.min()) + env.io)
 
     return AplValue.from_array_unchecked(out.reshape(rhs.shape))
 
@@ -121,26 +155,34 @@ def apply_iota_dyadic(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
 
 
 def apply_membership(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
-    """Dyadic `a ∈ b`: 1.0 where element of `a` occurs anywhere in `b`, else 0.0."""
+    """Vectorized dyadic `a ∈ b`: 1.0 where element of `a` occurs anywhere in `b`, else 0.0."""
     if lhs.size == 0:
         return AplValue.empty_num(lhs.shape)
     if lhs.is_char != rhs.is_char or rhs.size == 0:
         return AplValue.from_array_unchecked(np.zeros(lhs.shape, dtype=NUM_DTYPE))
 
-    out = np.empty(lhs.size, dtype=NUM_DTYPE)
     flat_l = lhs.arr.ravel()
-
     if lhs.is_char:
-        haystack = set(rhs.arr.ravel().tolist())
-        for i, ch in enumerate(flat_l.tolist()):
-            out[i] = 1.0 if ch in haystack else 0.0
-    else:
-        ct = env.ct
-        rhs_list = rhs.arr.ravel().tolist()
-        for i, val in enumerate(flat_l.tolist()):
-            out[i] = 1.0 if any(fuzz_cmp(val, cand, ct) == 0 for cand in rhs_list) else 0.0
+        hit = np.isin(flat_l, rhs.arr.ravel())
+        return AplValue.from_array_unchecked(hit.astype(NUM_DTYPE).reshape(lhs.shape))
 
-    return AplValue.from_array_unchecked(out.reshape(lhs.shape))
+    ct = env.ct
+    if ct == 0.0:
+        hit = np.isin(flat_l, rhs.arr.ravel())
+        return AplValue.from_array_unchecked(hit.astype(NUM_DTYPE).reshape(lhs.shape))
+
+    # Vectorized sorted neighbor check: by monotonicity, if any y in s is fuzz-equal
+    # to x, at least one of s[pos - 1] or s[pos] must be fuzz-equal to x.
+    s = np.sort(rhs.arr.ravel())
+    pos = np.searchsorted(s, flat_l, side="left")
+    hit = np.zeros(flat_l.shape, dtype=bool)
+    left_ok = pos > 0
+    if np.any(left_ok):
+        hit[left_ok] |= fuzz_eq_array(flat_l[left_ok], s[pos[left_ok] - 1], ct).astype(bool)
+    right_ok = pos < s.size
+    if np.any(right_ok):
+        hit[right_ok] |= fuzz_eq_array(flat_l[right_ok], s[pos[right_ok]], ct).astype(bool)
+    return AplValue.from_array_unchecked(hit.astype(NUM_DTYPE).reshape(lhs.shape))
 
 
 # ---------------------------------------------------------------------------
@@ -155,12 +197,7 @@ def apply_grade(
     axis_val: Optional[AplValue],
     env: Env,
 ) -> AplValue:
-    """Stable grade up/down respecting Qct fuzz and Qio.
-
-    For rank 1: returns permutation vector of indices along axis 0.
-    For rank >= 2: grades along axis `axis_val` (default 0: rows of a matrix)
-    lexicographically across the remaining coordinates.
-    """
+    """Stable grade up/down respecting Qct fuzz and Qio (vectorized 1D C-speed fast path)."""
     if rhs.rank == 0:
         raise AplRankError("grade cannot operate on a scalar")
 
@@ -169,7 +206,39 @@ def apply_grade(
     if n == 0:
         return AplValue.empty_num((0,))
 
-    # Move graded axis to 0; each item i is slice moved[i].ravel()
+    # Fast C-speed vectorized path for 1D arrays
+    if rhs.rank == 1:
+        arr = rhs.arr
+        if rhs.is_numeric:
+            key = -arr if descending else arr
+            order = np.argsort(key, kind="mergesort")
+            ct = env.ct
+            if ct > 0.0 and n > 1:
+                sorted_vals = arr[order]
+                adj_eq = fuzz_eq_array(sorted_vals[:-1], sorted_vals[1:], ct).astype(bool)
+                if np.any(adj_eq):
+                    # Restore original index order within each contiguous fuzz-equal run
+                    run_start = 0
+                    while run_start < n - 1:
+                        if adj_eq[run_start]:
+                            run_end = run_start + 1
+                            while run_end < n - 1 and adj_eq[run_end]:
+                                run_end += 1
+                            order[run_start : run_end + 1].sort()
+                            run_start = run_end + 1
+                        else:
+                            run_start += 1
+            return AplValue.from_array_unchecked((order + env.io).astype(NUM_DTYPE))
+        else:
+            if not descending:
+                order = np.argsort(arr, kind="mergesort")
+            else:
+                # Stable descending on U1 via negated codepoints
+                codes = np.fromiter((ord(c) for c in arr.tolist()), dtype=np.int64, count=n)
+                order = np.argsort(-codes, kind="mergesort")
+            return AplValue.from_array_unchecked((order + env.io).astype(NUM_DTYPE))
+
+    # General higher-rank lexicographic grade
     moved = np.moveaxis(rhs.arr, ax, 0)
     slices = [moved[i].ravel().tolist() for i in range(n)]
     ct = env.ct
@@ -182,11 +251,11 @@ def apply_grade(
             c = fuzz_cmp(a, b, ct) if is_num else (-1 if a < b else (1 if a > b else 0))
             if c != 0:
                 return -c if descending else c
-        return 0  # Python's Timsort preserves original index order on 0 (stable!)
+        return 0
 
-    order = sorted(range(n), key=functools.cmp_to_key(_cmp))
-    arr = np.array([idx + env.io for idx in order], dtype=NUM_DTYPE)
-    return AplValue.from_array_unchecked(arr)
+    order_list = sorted(range(n), key=functools.cmp_to_key(_cmp))
+    arr_out = np.array([idx + env.io for idx in order_list], dtype=NUM_DTYPE)
+    return AplValue.from_array_unchecked(arr_out)
 
 
 # ---------------------------------------------------------------------------

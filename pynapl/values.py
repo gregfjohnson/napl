@@ -21,7 +21,7 @@ from typing import Any, Sequence, Tuple
 import numpy as np
 
 from .errors import AplDomainError, AplLengthError, AplRankError
-from .fuzz import DEFAULT_CT, fuzz_cmp, fuzz_to_int
+from .fuzz import DEFAULT_CT, fuzz_cmp, fuzz_eq_array, fuzz_to_int
 
 CHAR_DTYPE = np.dtype("U1")
 NUM_DTYPE = np.dtype(np.float64)
@@ -250,27 +250,35 @@ class AplValue:
             raise AplLengthError("expected scalar or 1-element vector")
         return fuzz_to_int(float(self._arr.reshape(())), ct)
 
+    def as_int_array(self, ct: float = DEFAULT_CT) -> np.ndarray:
+        """Vectorized conversion to intp ndarray using fuzz tolerance."""
+        arr = self.require_numeric()
+        if arr.size == 0:
+            return np.empty(arr.shape, dtype=np.intp)
+        if not np.all(np.isfinite(arr)):
+            raise AplDomainError("expected integer")
+        rounded = np.rint(arr)
+        if not np.all(fuzz_eq_array(arr, rounded, ct).astype(bool)):
+            raise AplDomainError("expected integer")
+        return rounded.astype(np.intp)
+
     def as_int_vector(self, ct: float = DEFAULT_CT) -> list[int]:
         """Extract a 1D list of integers (scalar allowed as length-1)."""
         self.require_numeric()
         if self.rank > 1:
             raise AplRankError("expected scalar or vector")
-        return [fuzz_to_int(float(x), ct) for x in self._arr.ravel()]
+        return self.as_int_array(ct).ravel().tolist()
 
     def as_bool_array(self, ct: float = DEFAULT_CT) -> np.ndarray:
-        """Validate elements are 0 or 1 within fuzz tolerance and return bool ndarray."""
+        """Vectorized validation that elements are 0 or 1 within fuzz tolerance."""
         arr = self.require_numeric()
-        flat = arr.ravel()
-        out = np.empty(flat.shape, dtype=bool)
-        for idx, val in enumerate(flat):
-            vf = float(val)
-            if fuzz_cmp(vf, 0.0, ct) == 0:
-                out[idx] = False
-            elif fuzz_cmp(vf, 1.0, ct) == 0:
-                out[idx] = True
-            else:
-                raise AplDomainError("expected boolean (0 or 1)")
-        return out.reshape(arr.shape)
+        if arr.size == 0:
+            return np.empty(arr.shape, dtype=bool)
+        is_zero = fuzz_eq_array(arr, np.zeros((), dtype=NUM_DTYPE), ct).astype(bool)
+        is_one = fuzz_eq_array(arr, np.ones((), dtype=NUM_DTYPE), ct).astype(bool)
+        if not np.all(is_zero | is_one):
+            raise AplDomainError("expected boolean (0 or 1)")
+        return is_one
 
     def __repr__(self) -> str:
         kind = "num" if self.is_numeric else "char"
