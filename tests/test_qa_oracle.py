@@ -28,8 +28,9 @@ DEFAULT_QA_DIR = Path(
     os.environ.get("PYNAPL_APLETTE_QA", "/home/greg/git.d/aplette/qa")
 )
 
-# Milestone 2 QA suites (Milestones 3-4 will add userfunc_*, quad_fx, quad_vars).
+# Milestone 2 + Milestone 3 QA suites (Milestone 4 adds quad_vars.sh).
 MILESTONE_READY_SUITES: List[str] = [
+    # Milestone 2
     "scalar_monadic",
     "scalar_dyadic",
     "trig",
@@ -40,6 +41,18 @@ MILESTONE_READY_SUITES: List[str] = [
     "encode",
     "format",
     "printing",
+    # Milestone 3
+    "userfunc_nilret1",
+    "userfunc_twoargs1",
+    "userfunc_onearg1",
+    "userfunc_withret1",
+    "userfunc_stdin",
+    "userfunc_shadow_arg",
+    "userfunc_shadow_globals",
+    "userfunc_shadow_undefined",
+    "userfunc_shadow2",
+    "userfunc_t1",
+    "quad_fx",
 ]
 
 _APL_NUM_RE = re.compile(
@@ -192,13 +205,21 @@ def compare_tier3_strict(actual: str, expected: str) -> Tuple[bool, str]:
     )
 
 
-def run_qa_script(inp_text: str, *, io_origin: int = 1) -> str:
+def run_qa_script(
+    inp_text: str, *, io_origin: int = 1, cwd: Optional[Path] = None
+) -> str:
     """Run an APL script string through a fresh Session and capture stdout."""
-    out = io.StringIO()
-    err = io.StringIO()
-    sess = Session(io=io_origin, stdout=out, stderr=err)
-    sess.run_stream(io.StringIO(inp_text), print_results=True)
-    return out.getvalue()
+    prev_cwd = os.getcwd()
+    try:
+        if cwd is not None:
+            os.chdir(cwd)
+        out = io.StringIO()
+        err = io.StringIO()
+        sess = Session(io=io_origin, stdout=out, stderr=err)
+        sess.run_stream(io.StringIO(inp_text), print_results=True)
+        return out.getvalue()
+    finally:
+        os.chdir(prev_cwd)
 
 
 # ---------------------------------------------------------------------------
@@ -254,7 +275,7 @@ def test_aplette_qa_suite(suite_name: str) -> None:
     if not inp_path.exists() or not ref_path.exists():
         pytest.skip(f"aplette QA suite not accessible at {DEFAULT_QA_DIR}")
 
-    actual = run_qa_script(inp_path.read_text(encoding="utf-8"))
+    actual = run_qa_script(inp_path.read_text(encoding="utf-8"), cwd=DEFAULT_QA_DIR)
     expected = ref_path.read_text(encoding="utf-8")
     ok, msg = compare_tier1_semantic(actual, expected)
     assert ok, f"{suite_name}: {msg}"

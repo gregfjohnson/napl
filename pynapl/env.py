@@ -38,7 +38,7 @@ class SymbolKind(Enum):
 
 @dataclass
 class TradFunc:
-    """User-defined APL tradfn (full execution implemented in Milestone 3)."""
+    """User-defined APL tradfn."""
 
     name: str
     valence: int  # 0 (NF), 1 (MF), or 2 (DF)
@@ -46,8 +46,9 @@ class TradFunc:
     left_arg: Optional[str] = None
     right_arg: Optional[str] = None
     locals: List[str] = field(default_factory=list)
-    source_lines: List[str] = field(default_factory=list)
-    labels: Dict[str, int] = field(default_factory=dict)
+    source_lines: List[str] = field(default_factory=list)  # header + body lines
+    body_lines: List[str] = field(default_factory=list)    # 0-indexed list for body lines 1..N
+    labels: Dict[str, int] = field(default_factory=dict)   # label -> 1-indexed line number
 
     @property
     def kind(self) -> SymbolKind:

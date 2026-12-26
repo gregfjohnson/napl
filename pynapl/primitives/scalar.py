@@ -159,7 +159,7 @@ def _dyadic_power(a: np.ndarray, b: np.ndarray, ct: float) -> np.ndarray:
             val = y * math.log(x)
             if val >= _MAX_EXP:
                 raise AplLimitError("power overflow")
-            z_arr[...] = math.exp(val)
+            z_arr[...] = math.pow(x, y)
         elif x == 0.0:
             if y == 0.0:
                 z_arr[...] = 1.0
