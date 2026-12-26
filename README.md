@@ -1,0 +1,127 @@
+# pynapl
+
+**Interactive flat-array APL on top of Python and NumPy.**
+
+`pynapl` gives you the conciseness of APL for interactive matrix and array manipulation alongside the entire Python scientific ecosystem (`numpy`, `scipy`, `matplotlib`, `pandas`) in a single live session. Hop seamlessly between APL and Python via `)py`—or embed zero-global APL `Session` instances directly inside Python scripts.
+
+## Highlights
+
+- **Bidirectional Python ↔ APL interop:** Drop into Python at any time with `)py` (even inside a suspended APL call stack), read APL variables directly by name, write results back via `v.name = ...` or `v.push(...)`, and return to APL with `exit()` or Ctrl-D.
+- **Dual-mode input:** Accepts both **APL touchtype ASCII** (zero special keyboard required—`2 3 R I 6`, `+/`, `(@{ W X W }`) and standard **Unicode APL** (`2 3 ⍴ ⍳6`, `+/`, `×⍨`, `⍤`, `⍣`, `∘`, `≢`), freely mixed in the same session.
+- **Flat-array NumPy core:** Numeric arrays auto-promote seamlessly between `float64` and `complex128` (demoting back to `float64` when imaginary parts vanish); character arrays use `dtype='U1'`. Every internal `AplValue` is read-only (value semantics with copy-on-write indexed assignment).
+- **Modern higher-order APL:**
+  - Lexical **dfns** (`(@{ ... }` with `A`/`⍺`, `W`/`⍵`, `G`/`∇`, guards `cond : expr`, closures, and tail-call optimization) and diamond `<@>` / `⋄` statement chains.
+  - **First-class operators:** Commute/selfie (`~@:` / `⍨`), Bind & Beside (`J` / `∘`), Rank (`J@:` / `⍤`), Power (`*@:` / `⍣`), general `f/` & `f\`, and N-wise windowed reduction (`2 +/ v`, `` `2 -/ v ``).
+  - **Tacit trains:** 2-train atops (`- +/`), 3-train forks (`mean { +/ % ≢`, constant left tines `1 + ⊢`), and right-grouped N-trains.
+  - **Modern flat-array primitives:** `≢`, `≡`, `⍸`, `⍪`, `∪`, `∩`, dyadic `~`, `⍷`, `⊢`, `⊣`, numeric GCD (`∨`) / LCM (`∧`), modified assignment (`+{`, `,{`, `v[i] +{ ...`), and a bundled `modern` wrapper workspace (`)copy modern`).
+- **Classic `aplette` (openAPL) compatibility:** Explicit `Frame` + `ExprMachine` trampoline (no Python recursion limit on tradfns), live right-to-left evaluation supporting mid-line `Lfx` valence changes, suspended state indicator (`)si`, `)sic`, `->line`), and safe JSON + `.npz` workspaces (`)save`, `)load`, `)copy`, no `pickle`).
+
+## Installation
+
+Requires Python 3.10+ and NumPy 1.21+.
+
+```bash
+pip install .
+```
+
+For local development with `pytest`:
+
+```bash
+pip install -e ".[dev]"
+```
+
+## Quick Start
+
+### Interactive REPL (`pynapl`)
+
+```bash
+pynapl          # classic 1-origin mode (Lio = 1)
+pynapl --io 0   # 0-origin mode aligned with NumPy indexing
+```
+
+Inside the REPL, type `)font` for a two-column touchtype cheat sheet, `)py` to enter Python, and `)off` to exit:
+
+```text
+      m { 3 3 R 2 1 0 1 3 1 0 1 2
+      m
+2 1 0
+1 3 1
+0 1 2
+      +/ J@: 1 m          J@C row sums via rank operator
+3 5 3
+      mean { +/ % ≢       J@C tacit fork train
+      mean 10 20 30 40
+25
+      fac { (@{ W = 0 : 1 <@> W X G W - 1 }
+      fac 6
+720
+      )py
+Python console attached to APL session (`apl`, `v`, `np`).
+APL names are readable directly; assign `v.x = ...` or call `v.push("x")` to write back.
+Type exit() or Ctrl-D to return to APL.
+>>> eig = np.linalg.eigvals(m)
+>>> v.push("eig")
+>>> exit()
+Returning to APL.
+      eig
+4 2 1
+```
+
+### Embedding in Python
+
+Every `Session` is completely isolated (zero module-level mutable state):
+
+```python
+import numpy as np
+from pynapl import Session
+
+apl = Session(io=0)
+apl.let(m=np.arange(1, 7).reshape(2, 3))
+
+row_sums = apl("+/ J@: 1 m")          # array([6., 15.])
+diffs    = apl("`2 -/ 1 3 6 10")      # array([2., 3., 4.])
+root2    = apl("(@{ 0.5 X W + 2 % W } *@: = 1")  # 1.414213562373095
+
+apl.eval("hyp { (@{ (+/ W * 2) * 0.5 }")
+print(apl.v.hyp([3, 4]))              # 5.0
+```
+
+## Touchtype ASCII & Unicode Quick Reference
+
+| Touchtype | Unicode | Meaning |
+| :--- | :--- | :--- |
+| `{` | `←` | assign (and modified assign `+{`, `,{`, ...) |
+| `->` | `→` | branch / goto |
+| `<@>` | `⋄` | diamond statement separator |
+| `(@{ ... }` | — | dfn (`A`/`⍺` = left, `W`/`⍵` = right, `G`/`∇` = self) |
+| `R` / `I` | `⍴` / `⍳` | shape & reshape / iota & index-of |
+| `X` / `%` | `×` / `÷` | multiply / divide |
+| `` `1 `` / `3J4` | `¯1` / `3J4` | high-minus negative / complex literal |
+| `~@:` | `⍨` | commute / selfie / constant |
+| `J.` / `J` | `∘.` / `∘` | outer product / bind & beside |
+| `J@:` | `⍤` | rank / atop |
+| `*@:` | `⍣` | power / fixed-point convergence |
+| `O@\|` / `O@\` | `⌽` / `⍉` | reverse & rotate / transpose |
+| `%@L` | `⌹` | matrix inverse / least-squares solve (domino) |
+| `J@C` | `⍝` | comment to end of line |
+
+Run `)font` in the REPL for the complete table, or `)copy modern` to load readable wrapper functions (`tally`, `match`, `where`, `table`, `unique`, `union`, `intersect`, `without`, `find`, ...) for modern Unicode primitives.
+
+## Running Tests
+
+```bash
+pytest -v
+```
+
+The test suite includes 80 unit tests covering the core VM, complex auto-promotion, modern primitives, dfns/closures, operators, and tacit trains, plus an oracle harness (`tests/test_qa_oracle.py`) that validates all 22 classic `aplette/qa` suites when `../aplette/qa` is present.
+
+## Documentation
+
+- [DESIGN.md](DESIGN.md) — architecture, loop invariants, Frame/ExprMachine trampoline, and ownership model.
+- [ROADMAP.md](ROADMAP.md) — post-v1 roadmap and ergonomics notes.
+
+## License & Lineage
+
+`pynapl` is free software licensed under the **GNU General Public License v2.0** (see [LICENSE](LICENSE)).
+
+`pynapl` is a clean-room Python + NumPy reimplementation inspired by and validated against `aplette` / openAPL (also GPL-2.0).

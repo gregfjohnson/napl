@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pynapl"
+version = "0.1.0"
+description = "Interactive flat-array APL interpreter on Python and NumPy"
+readme = "README.md"
+license = {text = "GPL-2.0-only"}
+authors = [
+    {name = "Greg Johnson", email = "gregfjohnson@gmail.com"},
+]
+keywords = ["apl", "numpy", "array-programming", "interpreter", "repl"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: GNU General Public License v2 (GPLv2)",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Topic :: Software Development :: Interpreters",
+]
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.21",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=6.2",
+]
+
+[project.scripts]
+pynapl = "pynapl.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/gregfjohnson/pynapl"
+Repository = "https://github.com/gregfjohnson/pynapl"
+Issues = "https://github.com/gregfjohnson/pynapl/issues"
+
+[tool.setuptools.packages.find]
+include = ["pynapl*"]
+
+[tool.setuptools.package-data]
+pynapl = ["workspaces/*.pynapl"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
