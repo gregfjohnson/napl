@@ -7,7 +7,8 @@ import sys
 from typing import List, Optional
 
 from .errors import AplError
-from .session import Session, SessionExit
+from .session import Session
+from .userfunc import SessionExit
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -59,8 +60,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         for expr in ns.eval:
             try:
                 session.execute_line(expr, print_result=True)
-            except SessionExit:
-                return 0
+            except SessionExit as exc:
+                return exc.code
             except AplError as exc:
                 sys.stderr.write(exc.format_message() + "\n")
                 return 1
@@ -69,15 +70,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     if ns.script:
         try:
             with open(ns.script, "r", encoding="utf-8") as fh:
-                session.run_stream(fh, print_results=True)
+                return session.run_stream(fh, print_results=True)
         except OSError as exc:
             sys.stderr.write(f"pynapl: {exc}\n")
             return 1
-        return 0
 
     if not sys.stdin.isatty():
-        session.run_stream(sys.stdin, print_results=True)
-        return 0
+        return session.run_stream(sys.stdin, print_results=True)
 
     session.repl(show_banner=not ns.no_banner)
     return 0

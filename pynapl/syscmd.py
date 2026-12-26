@@ -1,0 +1,594 @@
+"""APL system commands, Python-native workspace serialization (JSON + .npz), and )py console.
+
+Workspace format (DESIGN.md Section 1 & 9):
+- Single zip archive (`<name>.pynapl` by default) containing:
+    - `meta.json`: UTF-8 JSON metadata (format version, quad vars, var descriptors, TradFunc sources)
+    - `arrays.npz`: NumPy compressed archive of non-empty variable arrays (loaded with allow_pickle=False)
+- Zero pickle: safe, portable, and preserves exact shapes (including empty shapes) and dtypes.
+
+)py Interactive Console (DESIGN.md Section 7):
+- `code.InteractiveConsole` exposing `apl` (live Session), `v` (SymbolProxy), and `np` (NumPy).
+- Works both at top-level and inside a suspended `si` frame; Ctrl-D returns to the exact APL prompt.
+- Nested error isolation: `apl.eval(...)` inside `)py` unwinds only inner frames on AplError,
+  leaving outer suspended `si` frames untouched.
+"""
+
+from __future__ import annotations
+
+import code
+import contextlib
+import io
+import json
+import os
+import sys
+import zipfile
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Tuple
+
+import numpy as np
+
+from .env import PyFunc, SymbolKind, TradFunc
+from .errors import AplDomainError, AplError, AplSyntaxError, AplValueError
+from .userfunc import SessionExit, check_not_on_si, define_tradfunc, read_function_file
+from .values import AplValue
+
+if TYPE_CHECKING:
+    from .session import Session
+
+WORKSPACE_EXT = ".pynapl"
+WORKSPACE_FORMAT = "pynapl-ws"
+WORKSPACE_VERSION = 1
+
+# Touchtype cheat sheet matching aplette/source/parser/font_map.c
+_FONT_MAP: List[Tuple[str, str]] = [
+    ("1 2.3 4e5", "numbers"),
+    ("`1 `2.3 `4e`5", "negative numbers"),
+    ("+", "add"),
+    ("-", "subtract"),
+    ("X", "multiply"),
+    ("%", "divide"),
+    ("*", "power"),
+    ("*@O", "log"),
+    ("{", "assign"),
+    ("I", "index (iota)"),
+    ("R", "dimension (rho)"),
+    ("|", "absolute value / residue"),
+    (",", "ravel / catenate"),
+    ("/", "reduce / compress"),
+    ("-@/", "reduce on first axis"),
+    ("\\", "scan / expand"),
+    ("-@\\", "scan on first axis"),
+    ("O@|", "rotate"),
+    ("O@-", "rotate on first axis"),
+    ("O@\\", "transpose"),
+    ("%@L", "invert (domino)"),
+    ("J", "outer product (J.)"),
+    (".", "inner product"),
+    ("A@| or H@|", "grade up"),
+    ("V@| or G@|", "grade down"),
+    ("J@N", "format"),
+    ("B@J", "execute"),
+    ("'", "quote (string)"),
+    ("<", "less than"),
+    ("<@= or $", "less than or equal"),
+    ("=", "equal"),
+    (">@= or &", "greater than or equal"),
+    (">", "greater than"),
+    ("/@= or #", "not equal"),
+    ("L", "quad (Lio Lct Lpp Lpw Lav)"),
+    ("}", "right arrow (branch)"),
+    ("V", "or"),
+    ("^", "and"),
+    ("D", "floor / minimum"),
+    ("S", "ceiling / maximum"),
+    ("O", "circle (trig)"),
+    ("!", "factorial / binomial"),
+    ("N", "encode"),
+    ("B", "decode"),
+    ("Y", "take"),
+    ("U", "drop"),
+    ("E", "member of"),
+    ("?", "roll / deal"),
+    ("~", "not"),
+    ("~@V", "nor"),
+    ("~@^", "nand"),
+    ("G", "del (function def)"),
+    ("'@L", "quote quad"),
+    ("J@C", "comment"),
+]
+
+
+def format_font_map() -> str:
+    half = (len(_FONT_MAP) + 1) // 2
+    left = _FONT_MAP[:half]
+    right = _FONT_MAP[half:]
+    lw0 = max(len(k) for k, _ in left)
+    lw1 = max(len(d) for _, d in left)
+    rw0 = max(len(k) for k, _ in right) if right else 0
+    lines: List[str] = []
+    for idx in range(half):
+        lk, ld = left[idx]
+        lpart = f"{lk:>{lw0}} : {ld:<{lw1}}"
+        if idx < len(right):
+            rk, rd = right[idx]
+            lines.append(f"{lpart} || {rk:>{rw0}} : {rd}")
+        else:
+            lines.append(lpart)
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Live Symbol Proxy (`v` in )py and `session.v`)
+# ---------------------------------------------------------------------------
+
+
+class SymbolProxy:
+    """Live proxy over a Session's dynamic symbol table (avoiding Python builtin shadowing).
+
+    - Reading `v.A` or `v['A']`:
+        * Variable / label -> returns the internal read-only ndarray directly
+          (zero copy; Python cannot silently mutate APL state).
+        * Function -> returns a callable wrapper delegating to `session.call(name, *args)`.
+    - Writing `v.A = obj` or `v['A'] = obj`:
+        * Validates dtype, copies & freezes read-only via `AplValue.from_python(obj)`,
+          and installs into the live symbol table.
+    - Deleting `del v.A` or `del v['A']`:
+        * Removes symbol (respecting `sichk`).
+    """
+
+    def __init__(self, session: Session) -> None:
+        object.__setattr__(self, "_session", session)
+
+    def _get_symbol(self, name: str, *, for_item: bool) -> Any:
+        session: Session = object.__getattribute__(self, "_session")
+        entry = session.env.symtab.get(name)
+        if entry is None:
+            if for_item:
+                raise KeyError(name)
+            raise AttributeError(f"APL symbol '{name}' is not defined")
+
+        if entry.kind in (SymbolKind.LV, SymbolKind.LBL):
+            assert isinstance(entry.value, AplValue)
+            return entry.value.arr  # read-only ndarray directly
+
+        if entry.kind in (SymbolKind.NF, SymbolKind.MF, SymbolKind.DF):
+            def _wrapper(*args: Any) -> Any:
+                return session.call(name, *args)
+
+            _wrapper.__name__ = name
+            return _wrapper
+
+        raise AttributeError(f"unsupported symbol kind for '{name}'")
+
+    def _set_symbol(self, name: str, value: Any) -> None:
+        session: Session = object.__getattribute__(self, "_session")
+        apl_val = AplValue.from_python(value)
+        session.env.symtab.set_var(name, apl_val)
+
+    def _del_symbol(self, name: str, *, for_item: bool) -> None:
+        session: Session = object.__getattribute__(self, "_session")
+        entry = session.env.symtab.get(name)
+        if entry is None:
+            if for_item:
+                raise KeyError(name)
+            raise AttributeError(f"APL symbol '{name}' is not defined")
+        if entry.kind in (SymbolKind.NF, SymbolKind.MF, SymbolKind.DF):
+            check_not_on_si(name, session.env)
+        session.env.symtab.delete(name)
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return self._get_symbol(name, for_item=False)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name.startswith("_"):
+            raise AttributeError(f"cannot set private attribute '{name}' on SymbolProxy")
+        self._set_symbol(name, value)
+
+    def __delattr__(self, name: str) -> None:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        self._del_symbol(name, for_item=False)
+
+    def __getitem__(self, name: str) -> Any:
+        return self._get_symbol(name, for_item=True)
+
+    def __setitem__(self, name: str, value: Any) -> None:
+        self._set_symbol(name, value)
+
+    def __delitem__(self, name: str) -> None:
+        self._del_symbol(name, for_item=True)
+
+    def __contains__(self, name: object) -> bool:
+        if not isinstance(name, str):
+            return False
+        session: Session = object.__getattribute__(self, "_session")
+        return name in session.env.symtab
+
+    def __len__(self) -> int:
+        session: Session = object.__getattribute__(self, "_session")
+        return len(session.env.symtab.all_names())
+
+    def __iter__(self) -> Iterator[str]:
+        session: Session = object.__getattribute__(self, "_session")
+        return iter(session.env.symtab.all_names())
+
+    def __dir__(self) -> List[str]:
+        session: Session = object.__getattribute__(self, "_session")
+        return session.env.symtab.all_names()
+
+    def __repr__(self) -> str:
+        session: Session = object.__getattribute__(self, "_session")
+        vnames = session.env.symtab.var_names()
+        fnames = session.env.symtab.fn_names()
+        return f"<AplSymbols vars={vnames} fns={fnames}>"
+
+
+# ---------------------------------------------------------------------------
+# Workspace serialization: )save & )load (JSON metadata + NumPy .npz, no pickle)
+# ---------------------------------------------------------------------------
+
+
+def _resolve_save_path(path: str | os.PathLike[str]) -> Path:
+    p = Path(path)
+    if p.suffix == "":
+        return p.with_suffix(WORKSPACE_EXT)
+    return p
+
+
+def _resolve_load_path(path: str | os.PathLike[str]) -> Path:
+    p = Path(path)
+    if p.exists():
+        return p
+    if p.suffix == "":
+        alt = p.with_suffix(WORKSPACE_EXT)
+        if alt.exists():
+            return alt
+    return p
+
+
+def save_workspace(session: Session, path: str | os.PathLike[str]) -> Path:
+    """Save session variables, TradFuncs, and quad vars as JSON + .npz (no pickle)."""
+    out_path = _resolve_save_path(path)
+    env = session.env
+
+    vars_meta: List[Dict[str, Any]] = []
+    arrays_to_store: Dict[str, np.ndarray] = {}
+    fns_meta: List[Dict[str, Any]] = []
+    skipped_pyfuncs: List[str] = []
+
+    var_idx = 0
+    for name in env.symtab.all_names():
+        entry = env.symtab.get(name)
+        if entry is None:
+            continue
+        if entry.kind == SymbolKind.LV and isinstance(entry.value, AplValue):
+            val = entry.value
+            kind = "num" if val.is_numeric else "char"
+            shape = list(val.shape)
+            if val.size > 0:
+                key = f"v{var_idx}"
+                var_idx += 1
+                arrays_to_store[key] = val.arr
+            else:
+                key = None
+            vars_meta.append({"name": name, "kind": kind, "shape": shape, "key": key})
+        elif isinstance(entry.value, TradFunc):
+            fns_meta.append({"name": name, "source_lines": list(entry.value.source_lines)})
+        elif isinstance(entry.value, PyFunc):
+            skipped_pyfuncs.append(name)
+
+    lx_str = "".join(env.lx.arr.ravel().tolist()) if env.lx.size > 0 else ""
+
+    meta = {
+        "format": WORKSPACE_FORMAT,
+        "version": WORKSPACE_VERSION,
+        "quad": {
+            "io": env.io,
+            "ct": env.ct,
+            "pp": env.pp,
+            "pw": env.pw,
+            "lx": lx_str,
+        },
+        "vars": vars_meta,
+        "fns": fns_meta,
+    }
+
+    npz_buf = io.BytesIO()
+    np.savez(npz_buf, **arrays_to_store)
+    npz_bytes = npz_buf.getvalue()
+
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("meta.json", json.dumps(meta, indent=2).encode("utf-8"))
+            zf.writestr("arrays.npz", npz_bytes)
+    except OSError as exc:
+        raise AplDomainError(f"cannot save workspace '{out_path}': {exc}") from exc
+
+    if skipped_pyfuncs:
+        env.stderr.write(
+            f"Note: Python-registered functions not serialized: {' '.join(skipped_pyfuncs)}\n"
+        )
+        env.stderr.flush()
+
+    return out_path
+
+
+def load_workspace(session: Session, path: str | os.PathLike[str]) -> Path:
+    """Load a pynapl JSON + .npz workspace (allow_pickle=False) and run Llx if set."""
+    in_path = _resolve_load_path(path)
+    if not in_path.exists():
+        raise AplDomainError(f"workspace file not found: '{in_path}'")
+
+    try:
+        with zipfile.ZipFile(in_path, "r") as zf:
+            meta = json.loads(zf.read("meta.json").decode("utf-8"))
+            npz_bytes = zf.read("arrays.npz")
+    except (OSError, KeyError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
+        raise AplDomainError(f"invalid workspace file '{in_path}': {exc}") from exc
+
+    if meta.get("format") != WORKSPACE_FORMAT or meta.get("version") != WORKSPACE_VERSION:
+        raise AplDomainError(
+            f"unsupported workspace format {meta.get('format')!r} v{meta.get('version')!r}"
+        )
+
+    env = session.env
+    env.clear_workspace()
+
+    quad = meta.get("quad", {})
+    if "io" in quad:
+        env.io = int(quad["io"])
+    if "ct" in quad:
+        env.ct = float(quad["ct"])
+    if "pp" in quad:
+        env.pp = int(quad["pp"])
+    if "pw" in quad:
+        env.pw = int(quad["pw"])
+    lx_str = str(quad.get("lx", ""))
+    env.lx = AplValue.from_str(lx_str) if lx_str else AplValue.empty_char((0,))
+
+    with np.load(io.BytesIO(npz_bytes), allow_pickle=False) as npz:
+        for var_desc in meta.get("vars", []):
+            name = str(var_desc["name"])
+            kind = str(var_desc["kind"])
+            shape = tuple(int(d) for d in var_desc["shape"])
+            key = var_desc.get("key")
+            if key is None:
+                val = AplValue.empty_num(shape) if kind == "num" else AplValue.empty_char(shape)
+            else:
+                raw_arr = np.array(npz[key], copy=True)
+                val = AplValue.from_array_unchecked(raw_arr)
+            env.symtab.set_var(name, val)
+
+    for fn_desc in meta.get("fns", []):
+        source_lines = [str(ln) for ln in fn_desc["source_lines"]]
+        define_tradfunc(source_lines, env)
+
+    # Execute latent expression Llx if non-empty
+    if lx_str.strip():
+        session.execute_line(lx_str, print_result=True)
+
+    return in_path
+
+
+# ---------------------------------------------------------------------------
+# )py Interactive Console (`code.InteractiveConsole`)
+# ---------------------------------------------------------------------------
+
+
+class _AplPythonConsole(code.InteractiveConsole):
+    """InteractiveConsole wired to a Session's I/O streams and error isolation."""
+
+    def __init__(self, session: Session, locals_dict: Dict[str, Any]) -> None:
+        super().__init__(locals=locals_dict)
+        self._session = session
+        self._is_tty = (
+            session.env.stdin is sys.stdin
+            and hasattr(sys.stdin, "isatty")
+            and sys.stdin.isatty()
+        )
+
+    def raw_input(self, prompt: str = "") -> str:
+        if self._is_tty:
+            return input(prompt)
+        line = self._session.env.stdin.readline()
+        if line == "":
+            raise EOFError()
+        return line.rstrip("\r\n")
+
+    def write(self, data: str) -> None:
+        self._session.env.stderr.write(data)
+        self._session.env.stderr.flush()
+
+    def runcode(self, code_obj: Any) -> None:
+        # Redirect print() output to session.env.stdout while running Python code
+        with contextlib.redirect_stdout(self._session.env.stdout), contextlib.redirect_stderr(
+            self._session.env.stderr
+        ):
+            try:
+                exec(code_obj, self.locals)
+            except (EOFError, SystemExit):
+                # Typing exit()/quit()/sys.exit() inside )py returns cleanly to APL
+                raise EOFError()
+            except Exception:
+                self.showtraceback()
+
+
+class _ReturnToApl:
+    """Safe exit()/quit() replacement for )py that returns to APL without closing sys.stdin.
+
+    Python's builtin site.Quitter closes sys.stdin before raising SystemExit,
+    which would break subsequent input() calls after returning to the APL REPL.
+    """
+
+    def __call__(self, code: Any = None) -> None:
+        raise EOFError()
+
+    def __repr__(self) -> str:
+        return "Use exit() or Ctrl-D (i.e. EOF) to return to APL"
+
+
+def run_py_console(session: Session) -> None:
+    """Drop into an interactive Python console with live (apl, v, np) handles.
+
+    Ctrl-D (or exit()/quit()) returns to the exact APL prompt, preserving `si`.
+    Nested `apl.eval(...)` calls inside `)py` automatically isolate `si` errors.
+    """
+    _return = _ReturnToApl()
+    locals_dict: Dict[str, Any] = {
+        "apl": session,
+        "v": session.v,
+        "np": np,
+        "exit": _return,
+        "quit": _return,
+    }
+    console = _AplPythonConsole(session, locals_dict)
+    is_tty = console._is_tty
+
+    banner = (
+        "pynapl Python console — locals: apl (Session), v (live APL symbols), np (NumPy)\n"
+        "Ctrl-D or exit() to return to APL."
+        if is_tty
+        else ""
+    )
+    exitmsg = "Returning to APL." if is_tty else ""
+
+    session._py_console_depth += 1
+    prev_completer = None
+    readline_mod = None
+    if is_tty:
+        try:
+            import readline
+            import rlcompleter
+
+            readline_mod = readline
+            prev_completer = readline.get_completer()
+            readline.set_completer(rlcompleter.Completer(locals_dict).complete)
+            readline.parse_and_bind("tab: complete")
+        except ImportError:
+            readline_mod = None
+    try:
+        console.interact(banner=banner, exitmsg=exitmsg)
+    except EOFError:
+        if is_tty and exitmsg:
+            session.env.stdout.write("\n" + exitmsg + "\n")
+            session.env.stdout.flush()
+    finally:
+        if readline_mod is not None:
+            readline_mod.set_completer(prev_completer)
+        session._py_console_depth -= 1
+
+
+# ---------------------------------------------------------------------------
+# System command dispatcher
+# ---------------------------------------------------------------------------
+
+
+def dispatch_syscmd(session: Session, cmd: str, arg: str) -> None:
+    """Execute a system command (`)cmd arg`) on `session`."""
+    env = session.env
+    out = env.stdout
+
+    if cmd == "off":
+        raise SessionExit(0)
+
+    if cmd == "clear":
+        env.clear_workspace()
+        out.write("clear ws\n")
+        out.flush()
+        return
+
+    if cmd == "vars":
+        names = env.symtab.var_names()
+        out.write(" ".join(names) + "\n")
+        out.flush()
+        return
+
+    if cmd == "fns":
+        names = env.symtab.fn_names()
+        out.write(" ".join(names) + "\n")
+        out.flush()
+        return
+
+    if cmd == "read":
+        fname = arg.strip()
+        if not fname:
+            raise AplSyntaxError(")read requires a filename")
+        read_function_file(fname, env)
+        return
+
+    if cmd == "save":
+        fname = arg.strip()
+        if not fname:
+            raise AplSyntaxError(")save requires a workspace filename")
+        saved = save_workspace(session, fname)
+        out.write(f"saved {saved}\n")
+        out.flush()
+        return
+
+    if cmd == "load":
+        fname = arg.strip()
+        if not fname:
+            raise AplSyntaxError(")load requires a workspace filename")
+        loaded = load_workspace(session, fname)
+        out.write(f"loaded {loaded}\n")
+        out.flush()
+        return
+
+    if cmd == "py":
+        run_py_console(session)
+        return
+
+    if cmd == "erase":
+        targets = arg.split()
+        if not targets:
+            raise AplSyntaxError(")erase requires at least one name")
+        for name in targets:
+            check_not_on_si(name, env)
+            env.symtab.delete(name)
+        return
+
+    if cmd == "digits":
+        if not arg.strip():
+            out.write(f"was {env.pp}\n")
+        else:
+            val = session.execute_line(arg, print_result=False)
+            if val is None:
+                raise AplSyntaxError(")digits expects an integer expression")
+            prev = env.pp
+            env.pp = val.as_int_scalar(env.ct)
+            out.write(f"was {prev}\n")
+        out.flush()
+        return
+
+    if cmd == "width":
+        if not arg.strip():
+            out.write(f"was {env.pw}\n")
+        else:
+            val = session.execute_line(arg, print_result=False)
+            if val is None:
+                raise AplSyntaxError(")width expects an integer expression")
+            prev = env.pw
+            env.pw = val.as_int_scalar(env.ct)
+            out.write(f"was {prev}\n")
+        out.flush()
+        return
+
+    if cmd == "font":
+        out.write(format_font_map() + "\n")
+        out.flush()
+        return
+
+    if cmd == "sic":
+        env.unwind_to(0)
+        return
+
+    if cmd == "si":
+        for line in session.si:
+            out.write(line + "\n")
+        out.flush()
+        return
+
+    raise AplSyntaxError(f"unknown or unimplemented system command '){cmd}'")

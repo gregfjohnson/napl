@@ -206,7 +206,11 @@ def compare_tier3_strict(actual: str, expected: str) -> Tuple[bool, str]:
 
 
 def run_qa_script(
-    inp_text: str, *, io_origin: int = 1, cwd: Optional[Path] = None
+    inp_text: str,
+    *,
+    io_origin: int = 1,
+    cwd: Optional[Path] = None,
+    stdin_text: Optional[str] = None,
 ) -> str:
     """Run an APL script string through a fresh Session and capture stdout."""
     prev_cwd = os.getcwd()
@@ -215,7 +219,8 @@ def run_qa_script(
             os.chdir(cwd)
         out = io.StringIO()
         err = io.StringIO()
-        sess = Session(io=io_origin, stdout=out, stderr=err)
+        inp_stream = io.StringIO(stdin_text) if stdin_text is not None else None
+        sess = Session(io=io_origin, stdin=inp_stream, stdout=out, stderr=err)
         sess.run_stream(io.StringIO(inp_text), print_results=True)
         return out.getvalue()
     finally:
@@ -279,3 +284,21 @@ def test_aplette_qa_suite(suite_name: str) -> None:
     expected = ref_path.read_text(encoding="utf-8")
     ok, msg = compare_tier1_semantic(actual, expected)
     assert ok, f"{suite_name}: {msg}"
+
+
+def test_aplette_qa_quad_vars() -> None:
+    """Validate aplette/qa/quad_vars.sh + quad_vars.stdin against quad_vars.ref."""
+    script_path = DEFAULT_QA_DIR / "quad_vars.sh"
+    stdin_path = DEFAULT_QA_DIR / "quad_vars.stdin"
+    ref_path = DEFAULT_QA_DIR / "quad_vars.ref"
+    if not script_path.exists() or not stdin_path.exists() or not ref_path.exists():
+        pytest.skip(f"aplette QA quad_vars suite not accessible at {DEFAULT_QA_DIR}")
+
+    actual = run_qa_script(
+        script_path.read_text(encoding="utf-8"),
+        cwd=DEFAULT_QA_DIR,
+        stdin_text=stdin_path.read_text(encoding="utf-8"),
+    )
+    expected = ref_path.read_text(encoding="utf-8")
+    ok, msg = compare_tier1_semantic(actual, expected)
+    assert ok, f"quad_vars: {msg}"

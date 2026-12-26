@@ -31,6 +31,7 @@ from .errors import (
     AplError,
     AplIndexError,
     AplLengthError,
+    AplLimitError,
     AplRankError,
     AplSyntaxError,
     AplValueError,
@@ -792,13 +793,16 @@ class ExprMachine:
                     task.last_was_assign = True
                     continue
                 if target.kind == TokenKind.QQUAD:
-                    task.val.require_char()
+                    if not task.val.is_char:
+                        raise AplDomainError("assign value not character")
                     if task.val.rank > 1:
                         raise AplRankError("rank of assign value too large")
+                    if env.quote_quad_prompt != "":
+                        raise AplLimitError("quote quad prompt not empty")
                     text = "".join(task.val.arr.ravel().tolist())
+                    if len(text) > 40:
+                        raise AplLimitError("assign value too long")
                     env.quote_quad_prompt = text
-                    env.stdout.write(text)
-                    env.stdout.flush()
                     task.i -= 2
                     task.last_was_assign = True
                     continue
@@ -1099,10 +1103,13 @@ class ExprMachine:
                 return None
 
             if tok.kind == TokenKind.QQUAD:
-                line = env.stdin.readline()
-                if line.endswith("\n"):
-                    line = line[:-1]
+                is_tty = hasattr(env.stdin, "isatty") and env.stdin.isatty()
+                if is_tty and env.quote_quad_prompt:
+                    env.stdout.write(env.quote_quad_prompt)
+                    env.stdout.flush()
                 env.quote_quad_prompt = ""
+                line = env.stdin.readline()
+                line = line.rstrip("\r\n")
                 self.stack.pop()
                 self.delivered = (task.hi - 1, AplValue.from_str(line))
                 return None

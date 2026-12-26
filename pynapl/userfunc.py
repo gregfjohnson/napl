@@ -16,6 +16,7 @@ import numpy as np
 
 from .env import Env, SymbolKind, TradFunc
 from .errors import (
+    AplBotchError,
     AplDomainError,
     AplError,
     AplImplicitError,
@@ -262,8 +263,106 @@ def read_function_file(filename: str, env: Env) -> TradFunc:
     return define_tradfunc(lines, env)
 
 
+class SessionExit(Exception):
+    """Raised internally by )off or Lexit to exit the REPL / script cleanly."""
+
+    def __init__(self, code: int = 0) -> None:
+        self.code = int(code)
+        super().__init__(f"exit({self.code})")
+
+
+def quad_nc(env: Env, rhs: AplValue) -> AplValue:
+    """Monadic `Lnc` (name class): 0=unused, 1=label, 2=var, 3=function."""
+    if not rhs.is_char:
+        raise AplDomainError("Lnc requires character name")
+    if rhs.rank > 1 or rhs.size > MAX_IDENT_LEN:
+        raise AplRankError("Lnc requires character scalar or vector")
+    name = "".join(rhs.arr.ravel().tolist()).strip()
+    entry = env.symtab.get(name)
+    if entry is None:
+        code = 0
+    elif entry.kind == SymbolKind.LBL:
+        code = 1
+    elif entry.kind == SymbolKind.LV:
+        code = 2
+    elif entry.kind in (SymbolKind.NF, SymbolKind.MF, SymbolKind.DF):
+        code = 3
+    else:
+        code = 4
+    return AplValue.scalar_num(code)
+
+
+def quad_nl(env: Env, rhs: AplValue) -> AplValue:
+    """Monadic `Lnl` (name list): 1=labels, 2=vars, 3=functions -> 2D char matrix."""
+    if rhs.rank > 1:
+        raise AplRankError("Lnl requires scalar or vector")
+    if not rhs.is_numeric:
+        raise AplDomainError("Lnl requires numeric class codes")
+    codes = rhs.as_int_vector(env.ct)
+    wanted: set[SymbolKind] = set()
+    for c in codes:
+        if c == 1:
+            wanted.add(SymbolKind.LBL)
+        elif c == 2:
+            wanted.add(SymbolKind.LV)
+        elif c == 3:
+            wanted.update((SymbolKind.NF, SymbolKind.MF, SymbolKind.DF))
+        else:
+            raise AplBotchError(f"invalid Lnl class code {c}")
+
+    names = [
+        n
+        for n in env.symtab.all_names()
+        if (entry := env.symtab.get(n)) is not None and entry.kind in wanted
+    ]
+    if not names:
+        return AplValue.empty_char((0, 0))
+    width = max(len(n) for n in names)
+    grid = np.array([list(n.ljust(width)) for n in names], dtype=CHAR_DTYPE)
+    return AplValue.from_array_unchecked(grid)
+
+
+def quad_ex(env: Env, rhs: AplValue) -> AplValue:
+    """Monadic `Lex` (expunge): erase named vars/fns, returning 1 if erased else 0."""
+    if not rhs.is_char:
+        raise AplDomainError("Lex requires character array")
+    if rhs.rank > 2:
+        raise AplRankError("Lex requires rank <= 2 character array")
+
+    if rhs.rank < 2:
+        if rhs.size > MAX_IDENT_LEN:
+            raise AplLengthError("Lex name too long")
+        names = ["".join(rhs.arr.ravel().tolist()).rstrip(" ")]
+    else:
+        if rhs.shape[1] > MAX_IDENT_LEN:
+            raise AplLengthError("Lex name too long")
+        names = ["".join(row.tolist()).rstrip(" ") for row in rhs.arr]
+
+    results: List[float] = []
+    for name in names:
+        entry = env.symtab.get(name)
+        if entry is None or entry.kind == SymbolKind.LBL:
+            results.append(0.0)
+            continue
+        if entry.kind in (SymbolKind.NF, SymbolKind.MF, SymbolKind.DF):
+            check_not_on_si(name, env)
+        env.symtab.delete(name)
+        results.append(1.0)
+    return AplValue.vector_num(results)
+
+
+def quad_exit(env: Env, rhs: AplValue) -> AplValue:
+    """Monadic `Lexit`: terminate session with integer status code."""
+    code = rhs.as_int_scalar(env.ct)
+    raise SessionExit(code)
+
+
 def register_builtin_quad_funcs(env: Env) -> None:
-    """Register Milestone 3 quad functions on an Env."""
+    """Register built-in quad functions on an Env."""
     env.register_quad_func("fx", 1, quad_fx)
     env.register_quad_func("cr", 1, quad_cr)
+    env.register_quad_func("nc", 1, quad_nc)
+    env.register_quad_func("nl", 1, quad_nl)
+    env.register_quad_func("ex", 1, quad_ex)
+    env.register_quad_func("exit", 1, quad_exit)
     env.register_quad_func("chdir", 1, quad_chdir)
