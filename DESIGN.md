@@ -209,7 +209,7 @@ Additional focused `pytest` unit tests cover invariants `qa/` doesn't test direc
    `Qio`, `Qct`, `Qpp`, `Qpw`, `Qav`, `Qts`, `Qargv`, `Qlx`, `)vars`, `)fns`, `)clear`, `)erase`, `)digits`, `)width`, `)font`, `)save`/`)load` (JSON + `.npz`), `)py` console, `apl.register` / `apl.call` / `apl.repl`.
    Validate against `qa/quad_vars.sh` and Python interop tests.
 5. **Milestone 5 (Future / Optional):**
-   Unicode APL input normalizer, POSIX quad functions (`Qfork`, `Qpipe`, `Qexec`, ...), lexical dfns (`{...}`), `)break` / `)step` debugger.
+   Unicode APL input normalizer, POSIX quad functions (`Qfork`, `Qpipe`, `Qexec`, ...), lexical dfns (`{...}`), `)break` / `)step` debugger. See [`ROADMAP.md`](ROADMAP.md) for the full post-v1 public-release and SCALE talk game plan.
 
 ---
 
