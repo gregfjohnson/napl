@@ -15,15 +15,18 @@ Workspace format (DESIGN.md Section 1 & 9):
 
 from __future__ import annotations
 
+import builtins
 import code
 import contextlib
+import inspect
 import io
 import json
 import os
 import sys
 import zipfile
+from collections.abc import MutableMapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
@@ -138,6 +141,7 @@ class SymbolProxy:
 
     def __init__(self, session: Session) -> None:
         object.__setattr__(self, "_session", session)
+        object.__setattr__(self, "_py_globals_stack", [])
 
     def _get_symbol(self, name: str, *, for_item: bool) -> Any:
         session: Session = object.__getattribute__(self, "_session")
@@ -175,6 +179,28 @@ class SymbolProxy:
         if entry.kind in (SymbolKind.NF, SymbolKind.MF, SymbolKind.DF):
             check_not_on_si(name, session.env)
         session.env.symtab.delete(name)
+
+    def push(self, *names: str, **kwargs: Any) -> None:
+        """Explicitly push Python variables into the live APL symbol table.
+
+        Usage inside )py (or Python):
+            v.push("x", "y")      # looks up x, y in current )py globals (or caller locals)
+            v.push(z=arr * 2)     # binds keyword arguments directly into APL
+        """
+        stack: List[Dict[str, Any]] = object.__getattribute__(self, "_py_globals_stack")
+        if names:
+            if stack:
+                src: Dict[str, Any] = stack[-1]
+            else:
+                caller = inspect.currentframe()
+                caller = caller.f_back if caller is not None else None
+                src = caller.f_locals if caller is not None else {}
+            for name in names:
+                if name not in src:
+                    raise NameError(f"Python variable '{name}' is not defined")
+                self._set_symbol(name, src[name])
+        for name, val in kwargs.items():
+            self._set_symbol(name, val)
 
     def __getattr__(self, name: str) -> Any:
         if name.startswith("_"):
@@ -378,12 +404,62 @@ def load_workspace(session: Session, path: str | os.PathLike[str]) -> Path:
 # ---------------------------------------------------------------------------
 
 
-class _AplPythonConsole(code.InteractiveConsole):
-    """InteractiveConsole wired to a Session's I/O streams and error isolation."""
+class _ReadThroughLocals(MutableMapping):
+    """Layered namespace for )py: reads fall through to live APL symbols; writes stay in Python.
 
-    def __init__(self, session: Session, locals_dict: Dict[str, Any]) -> None:
-        super().__init__(locals=locals_dict)
+    Lookup priority on read (`LOAD_NAME`):
+        1. Python globals (`py_globals`: imports, defs, `apl`, `v`, `np`, bare Python assignments)
+        2. Python builtins (`sum`, `min`, `max`, `id`, `list`, ...) — never shadowed by APL names!
+        3. Live APL symbol table (`v[name]`: read-only ndarray for vars, callable for fns)
+    Writes (`STORE_NAME`) and deletes (`DELETE_NAME`) operate strictly on `py_globals` so
+    Python scratch variables/imports/loops never pollute the APL workspace. Use `v.y = ...`
+    or `v.push("y")` to write back into APL.
+    """
+
+    def __init__(self, session: Session, py_globals: Dict[str, Any]) -> None:
         self._session = session
+        self._py_globals = py_globals
+
+    def __getitem__(self, key: str) -> Any:
+        if key in self._py_globals:
+            return self._py_globals[key]
+        if key in builtins.__dict__:
+            return builtins.__dict__[key]
+        if key in self._session.env.symtab:
+            return self._session.v[key]
+        raise KeyError(key)
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self._py_globals[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self._py_globals[key]
+
+    def __iter__(self) -> Iterator[str]:
+        seen = set(self._py_globals.keys())
+        yield from self._py_globals.keys()
+        for name in self._session.env.symtab.all_names():
+            if name not in seen and name not in builtins.__dict__:
+                seen.add(name)
+                yield name
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+
+class _AplPythonConsole(code.InteractiveConsole):
+    """InteractiveConsole wired to a Session's I/O streams, read-through APL locals, and error isolation."""
+
+    def __init__(
+        self,
+        session: Session,
+        py_globals: Dict[str, Any],
+        layered_locals: _ReadThroughLocals,
+    ) -> None:
+        super().__init__(locals=py_globals)
+        self._session = session
+        self._py_globals = py_globals
+        self._layered_locals = layered_locals
         self._is_tty = (
             session.env.stdin is sys.stdin
             and hasattr(sys.stdin, "isatty")
@@ -403,12 +479,14 @@ class _AplPythonConsole(code.InteractiveConsole):
         self._session.env.stderr.flush()
 
     def runcode(self, code_obj: Any) -> None:
-        # Redirect print() output to session.env.stdout while running Python code
+        # Redirect print() output to session.env.stdout while running Python code.
+        # Pass (py_globals, layered_locals) so top-level bare reads fall through to APL
+        # while writes/imports/defs stay cleanly in py_globals.
         with contextlib.redirect_stdout(self._session.env.stdout), contextlib.redirect_stderr(
             self._session.env.stderr
         ):
             try:
-                exec(code_obj, self.locals)
+                exec(code_obj, self._py_globals, self._layered_locals)
             except (EOFError, SystemExit):
                 # Typing exit()/quit()/sys.exit() inside )py returns cleanly to APL
                 raise EOFError()
@@ -433,28 +511,35 @@ class _ReturnToApl:
 def run_py_console(session: Session) -> None:
     """Drop into an interactive Python console with live (apl, v, np) handles.
 
+    Bare top-level reads fall through to live APL symbols (without shadowing Python
+    builtins). Writes stay in Python; use `v.y = ...` or `v.push("y")` to export to APL.
     Ctrl-D (or exit()/quit()) returns to the exact APL prompt, preserving `si`.
     Nested `apl.eval(...)` calls inside `)py` automatically isolate `si` errors.
     """
     _return = _ReturnToApl()
-    locals_dict: Dict[str, Any] = {
+    py_globals: Dict[str, Any] = {
+        "__name__": "__console__",
+        "__doc__": None,
         "apl": session,
         "v": session.v,
         "np": np,
         "exit": _return,
         "quit": _return,
     }
-    console = _AplPythonConsole(session, locals_dict)
+    layered_locals = _ReadThroughLocals(session, py_globals)
+    console = _AplPythonConsole(session, py_globals, layered_locals)
     is_tty = console._is_tty
 
     banner = (
-        "pynapl Python console — locals: apl (Session), v (live APL symbols), np (NumPy)\n"
-        "Ctrl-D or exit() to return to APL."
+        "pynapl Python console — bare reads see APL symbols; write back via v.name = ... or v.push('name')\n"
+        "Locals: apl (Session), v (SymbolProxy), np (NumPy). Ctrl-D or exit() to return to APL."
         if is_tty
         else ""
     )
     exitmsg = "Returning to APL." if is_tty else ""
 
+    proxy_stack: List[Dict[str, Any]] = object.__getattribute__(session.v, "_py_globals_stack")
+    proxy_stack.append(py_globals)
     session._py_console_depth += 1
     prev_completer = None
     readline_mod = None
@@ -465,7 +550,18 @@ def run_py_console(session: Session) -> None:
 
             readline_mod = readline
             prev_completer = readline.get_completer()
-            readline.set_completer(rlcompleter.Completer(locals_dict).complete)
+
+            class _AplCompleter(rlcompleter.Completer):
+                def global_matches(self, text: str) -> List[str]:
+                    matches = super().global_matches(text)
+                    seen = set(matches)
+                    for name in session.env.symtab.all_names():
+                        if name.startswith(text) and name not in seen:
+                            seen.add(name)
+                            matches.append(name)
+                    return matches
+
+            readline.set_completer(_AplCompleter(py_globals).complete)
             readline.parse_and_bind("tab: complete")
         except ImportError:
             readline_mod = None
@@ -479,6 +575,7 @@ def run_py_console(session: Session) -> None:
         if readline_mod is not None:
             readline_mod.set_completer(prev_completer)
         session._py_console_depth -= 1
+        proxy_stack.pop()
 
 
 # ---------------------------------------------------------------------------

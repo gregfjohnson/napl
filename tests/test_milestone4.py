@@ -324,3 +324,43 @@ G
         s.execute_line("} 1")
         assert s.si == []
         assert s.get("g") == 100.0
+
+    def test_py_console_read_through_bare_names_and_v_push(self) -> None:
+        """Option 1: bare reads fall through to APL without shadowing Python builtins;
+        writes stay Python-local unless exported via `v.name = ...` or `v.push(...)`.
+        """
+        py_script = "\n".join([
+            # Bare reads of APL var `m` and APL tradfn `dbl` work without `v.`!
+            "assert not m.flags.writeable",
+            "y = dbl(m) + 1",
+            # Bare Python builtins (`sum`) win over APL var named `sum` (use `v.sum` for APL's)
+            "assert sum([1, 2, 3]) == 6",
+            "assert float(v.sum) == 999.0",
+            # Loop/scratch vars stay Python-only and do not pollute APL
+            "for idx in range(3):\n    scratch = idx * 2\n",
+            # Explicit export via v.push("y") and v.push(z=...)
+            "v.push('y', z=m * 10)",
+            "exit()",
+        ]) + "\n"
+
+        out = io.StringIO()
+        err = io.StringIO()
+        s = Session(io=0, stdin=io.StringIO(py_script), stdout=out, stderr=err)
+        s.let(m=np.array([1, 2, 3]), sum=999.0)
+        _define(
+            s,
+            """
+G z { dbl x
+z { 2 X x
+G
+            """,
+        )
+
+        s.execute_line(")py")
+        assert err.getvalue().strip() == "", f"unexpected stderr: {err.getvalue()}"
+
+        # Exported `y` and `z` are now live in APL; Python scratch vars are NOT!
+        np.testing.assert_array_equal(s.get("y"), [3.0, 5.0, 7.0])
+        np.testing.assert_array_equal(s.get("z"), [10.0, 20.0, 30.0])
+        assert "idx" not in s.env.symtab
+        assert "scratch" not in s.env.symtab
