@@ -335,7 +335,7 @@ class Session:
             if show_banner:
                 self.env.stdout.write(
                     'pynapl 0.1.0; '
-                    'type ")font" for APL touchtype font, ")py" for Python, ")off" to exit\n'
+                    'type ")font" for APL touchtype font, ")py" for Python\n'
                 )
                 self.env.stdout.flush()
 
