@@ -1,6 +1,6 @@
 [build-system]
-requires = ["setuptools>=61.0"]
-build-backend = "setuptools.build_meta"
+requires = ["flit_core>=3.4,<4"]
+build-backend = "flit_core.buildapi"
 
 [project]
 name = "pynapl"
@@ -44,12 +44,6 @@ pynapl = "pynapl.cli:main"
 Homepage = "https://github.com/gregfjohnson/pynapl"
 Repository = "https://github.com/gregfjohnson/pynapl"
 Issues = "https://github.com/gregfjohnson/pynapl/issues"
-
-[tool.setuptools.packages.find]
-include = ["pynapl*"]
-
-[tool.setuptools.package-data]
-pynapl = ["workspaces/*.pynapl"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
