@@ -117,6 +117,7 @@ The test suite includes 80 unit tests covering the core VM, complex auto-promoti
 
 ## Documentation
 
+- [NUMPY_TO_APL.md](NUMPY_TO_APL.md) — objective guide mapping common NumPy operations to `pynapl` (with `Lio = 0`).
 - [DESIGN.md](DESIGN.md) — architecture, loop invariants, Frame/ExprMachine trampoline, and ownership model.
 - [ROADMAP.md](ROADMAP.md) — post-v1 roadmap and ergonomics notes.
 
