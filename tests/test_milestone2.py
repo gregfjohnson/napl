@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Milestone 2 unit tests: full primitives, operators, indexing, format, and invariants."""
 
 from __future__ import annotations
@@ -8,7 +11,7 @@ import math
 import numpy as np
 import pytest
 
-from pynapl import (
+from napl import (
     AplDomainError,
     AplIndexError,
     AplLengthError,

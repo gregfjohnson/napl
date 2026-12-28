@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Milestone 1 invariant and vertical-slice unit tests."""
 
 from __future__ import annotations
@@ -8,7 +11,7 @@ import math
 import numpy as np
 import pytest
 
-from pynapl import (
+from napl import (
     AplDomainError,
     AplError,
     AplImplicitError,
@@ -19,8 +22,8 @@ from pynapl import (
     AplValueError,
     Session,
 )
-from pynapl.env import SymbolKind, TradFunc
-from pynapl.fuzz import (
+from napl.env import SymbolKind, TradFunc
+from napl.fuzz import (
     fuzz_ceil,
     fuzz_cmp,
     fuzz_eq_array,
@@ -28,8 +31,8 @@ from pynapl.fuzz import (
     fuzz_is_int,
     fuzz_to_int,
 )
-from pynapl.lexer import TokenKind, tokenize
-from pynapl.primitives.format import format_value
+from napl.lexer import TokenKind, tokenize
+from napl.primitives.format import format_value
 
 
 # ---------------------------------------------------------------------------

@@ -1,8 +1,8 @@
-# pynapl
+# napl
 
 **Interactive flat-array APL on top of Python and NumPy.**
 
-`pynapl` gives you the conciseness of APL for interactive matrix and array manipulation alongside the entire Python scientific ecosystem (`numpy`, `scipy`, `matplotlib`, `pandas`) in a single live session. Hop seamlessly between APL and Python via `)py`—or embed zero-global APL `Session` instances directly inside Python scripts.
+`napl` gives you the conciseness of APL for interactive matrix and array manipulation alongside the entire Python scientific ecosystem (`numpy`, `scipy`, `matplotlib`, `pandas`) in a single live session. Hop seamlessly between APL and Python via `)py`—or embed zero-global APL `Session` instances directly inside Python scripts.
 
 ## Highlights
 
@@ -32,11 +32,11 @@ pip install -e ".[dev]"
 
 ## Quick Start
 
-### Interactive REPL (`pynapl`)
+### Interactive REPL (`napl`)
 
 ```bash
-pynapl          # classic 1-origin mode (Lio = 1)
-pynapl --io 0   # 0-origin mode aligned with NumPy indexing
+napl          # classic 1-origin mode (Lio = 1)
+napl --io 0   # 0-origin mode aligned with NumPy indexing
 ```
 
 Inside the REPL, type `)font` for a two-column touchtype cheat sheet, `)py` to enter Python, and `)off` to exit:
@@ -73,7 +73,7 @@ Every `Session` is completely isolated (zero module-level mutable state):
 
 ```python
 import numpy as np
-from pynapl import Session
+from napl import Session
 
 apl = Session(io=0)
 apl.let(m=np.arange(1, 7).reshape(2, 3))
@@ -117,12 +117,12 @@ The test suite includes 80 unit tests covering the core VM, complex auto-promoti
 
 ## Documentation
 
-- [NUMPY_TO_APL.md](NUMPY_TO_APL.md) — objective guide mapping common NumPy operations to `pynapl` (with `Lio = 0`).
+- [NUMPY_TO_APL.md](NUMPY_TO_APL.md) — objective guide mapping common NumPy operations to `napl` (with `Lio = 0`).
 - [DESIGN.md](DESIGN.md) — architecture, loop invariants, Frame/ExprMachine trampoline, and ownership model.
 - [ROADMAP.md](ROADMAP.md) — post-v1 roadmap and ergonomics notes.
 
 ## License & Lineage
 
-`pynapl` is free software licensed under the **GNU General Public License v2.0** (see [LICENSE](LICENSE)).
+`napl` is free software licensed under the **GNU General Public License v2.0** (see [LICENSE](LICENSE)).
 
-`pynapl` is a clean-room Python + NumPy reimplementation inspired by and validated against `aplette` / openAPL (also GPL-2.0).
+`napl` is a clean-room Python + NumPy reimplementation inspired by and validated against `aplette` / openAPL (also GPL-2.0).

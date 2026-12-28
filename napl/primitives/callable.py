@@ -1,6 +1,9 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 r"""First-class APL callables: primitive wrappers, operators, and tacit trains.
 
-Every derived function and tacit train inherits from `AplCallable` (`pynapl.env`)
+Every derived function and tacit train inherits from `AplCallable` (`napl.env`)
 so it can be stored in `SymbolKind.FN`, composed with any operator (`⍨`, `∘`,
 `⍤`, `⍣`, `/`, `\`, `.`), grouped into trains, or invoked directly from Python
 via `Session.call` / `session.v.<name>`.

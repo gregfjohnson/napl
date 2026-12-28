@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Phase 3 tests: Unicode APL lexer, modern flat-array primitives, numeric GCD/LCM, modern workspace."""
 
 from __future__ import annotations
@@ -7,7 +10,7 @@ import io
 import numpy as np
 import pytest
 
-from pynapl import AplDomainError, Session
+from napl import AplDomainError, Session
 
 
 class TestUnicodeLexer:

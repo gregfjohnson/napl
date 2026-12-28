@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """APL primitive functions, operators, and formatting."""
 
 from .callable import (

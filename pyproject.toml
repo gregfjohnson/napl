@@ -3,7 +3,7 @@ requires = ["flit_core>=3.4,<4"]
 build-backend = "flit_core.buildapi"
 
 [project]
-name = "pynapl"
+name = "napl"
 version = "0.1.0"
 description = "Interactive flat-array APL interpreter on Python and NumPy"
 readme = "README.md"
@@ -38,12 +38,12 @@ dev = [
 ]
 
 [project.scripts]
-pynapl = "pynapl.cli:main"
+napl = "napl.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/gregfjohnson/pynapl"
-Repository = "https://github.com/gregfjohnson/pynapl"
-Issues = "https://github.com/gregfjohnson/pynapl/issues"
+Homepage = "https://github.com/gregfjohnson/napl"
+Repository = "https://github.com/gregfjohnson/napl"
+Issues = "https://github.com/gregfjohnson/napl/issues"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

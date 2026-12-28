@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Structural APL primitives: ravel, catenate/laminate, take, drop, reverse/rotate, transpose."""
 
 from __future__ import annotations

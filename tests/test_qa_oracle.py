@@ -1,4 +1,7 @@
-"""Three-tier QA oracle harness for validating pynapl against aplette/qa/*.inp & .ref.
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
+"""Three-tier QA oracle harness for validating napl against aplette/qa/*.inp & .ref.
 
 Tiers (DESIGN.md Section 8):
 1. Tier 1 (default): Semantic/numeric comparison — strips trailing whitespace,
@@ -22,10 +25,10 @@ from typing import List, Optional, Tuple
 import numpy as np
 import pytest
 
-from pynapl import Session
+from napl import Session
 
 DEFAULT_QA_DIR = Path(
-    os.environ.get("PYNAPL_APLETTE_QA", "/home/greg/git.d/aplette/qa")
+    os.environ.get("NAPL_APLETTE_QA", "/home/greg/git.d/aplette/qa")
 )
 
 # Milestone 2 + Milestone 3 QA suites (Milestone 4 adds quad_vars.sh).

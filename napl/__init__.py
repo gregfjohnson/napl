@@ -1,4 +1,7 @@
-"""pynapl: Python + NumPy reimplementation of aplette (openAPL)."""
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
+"""napl: Python + NumPy reimplementation of aplette (openAPL)."""
 
 from .errors import (
     AplAxisError,

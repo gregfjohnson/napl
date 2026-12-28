@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Live right-to-left APL evaluator with explicit Frame stack & ExprMachine trampoline.
 
 Core Invariants (DESIGN.md Sections 4 & 5):

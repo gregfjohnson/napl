@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Milestone 3 unit tests: del tradfns, dynamic scoping, branches, si/sic, Lfx/Lcr, deep recursion."""
 
 from __future__ import annotations
@@ -8,7 +11,7 @@ import sys
 import numpy as np
 import pytest
 
-from pynapl import (
+from napl import (
     AplDomainError,
     AplError,
     AplImplicitError,

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """APL error hierarchy matching aplette error classes."""
 
 from __future__ import annotations

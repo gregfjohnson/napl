@@ -1,22 +1,22 @@
 # APL for NumPy Users
 
-This guide maps common NumPy array operations to `pynapl`. 
+This guide maps common NumPy array operations to `napl`. 
 Included are notes on some semantic differences that commonly trip up NumPy users.
 
 All APL examples below assume **0-origin indexing (`Lio = 0`)** so that indices and axes align directly with NumPy:
 
 ```bash
-pynapl --io 0
+napl --io 0
 ```
 
 ```python
-from pynapl import Session
+from napl import Session
 apl = Session(io=0)
 ```
 
-*(By default, the `pynapl` CLI starts in classic 1-origin mode `Lio = 1`; you can switch mid-session with `Lio { 0` or `⎕IO ← 0`.)*
+*(By default, the `napl` CLI starts in classic 1-origin mode `Lio = 1`; you can switch mid-session with `Lio { 0` or `⎕IO ← 0`.)*
 
-Examples show **touchtype ASCII** first and **Unicode APL** in parentheses when they differ. Both work interchangeably in `pynapl`.
+Examples show **touchtype ASCII** first and **Unicode APL** in parentheses when they differ. Both work interchangeably in `napl`.
 
 ---
 
@@ -34,10 +34,10 @@ Before looking at individual operations, five rules differ fundamentally from Py
    - `1 - 2 3` subtracts `[2, 3]` from `1`, yielding `[-1, -2]`.
 
 3. **Value semantics (no views or aliasing).**
-   NumPy slices (`b = a[0]`) share memory with `a`. In `pynapl`, arrays are immutable values (copy-on-write on indexed assignment): after `b { a` and `b[0] { 99`, `a` is unchanged.
+   NumPy slices (`b = a[0]`) share memory with `a`. In `napl`, arrays are immutable values (copy-on-write on indexed assignment): after `b { a` and `b[0] { 99`, `a` is unchanged.
 
 4. **Flat, homogeneous arrays with limited dtypes.**
-   Every `pynapl` array is `float64` (auto-promoting to `complex128` when needed) or single-character `U1`. There are no `int8`/`float32`/`bool`/structured dtypes and no ragged/nested arrays. Booleans are `0.0` and `1.0`.
+   Every `napl` array is `float64` (auto-promoting to `complex128` when needed) or single-character `U1`. There are no `int8`/`float32`/`bool`/structured dtypes and no ragged/nested arrays. Booleans are `0.0` and `1.0`.
 
 5. **Comparison tolerance (`Lct` / `⎕CT`).**
    Floating-point equality (`=`, `≠`, `<`, `≤`, `>`, `≥`, `D`, `S`, `I`) uses a relative tolerance (`Lct`, default `1e-13`) rather than exact IEEE-754 bit equality. Set `Lct { 0` for exact comparisons.
@@ -46,7 +46,7 @@ Before looking at individual operations, five rules differ fundamentally from Py
 
 ## 2. Creation and Reshaping
 
-| Task | NumPy | `pynapl` (`Lio = 0`) | Notes |
+| Task | NumPy | `napl` (`Lio = 0`) | Notes |
 | :--- | :--- | :--- | :--- |
 | Range `0..n-1` | `np.arange(n)` | `I n` (`⍳n`) | 1D vector |
 | Zeros / constant | `np.zeros((2, 3))` / `np.full((2, 3), 7)` | `2 3 R 0` / `2 3 R 7` (`⍴`) | `R` repeats any right arg cyclically |
@@ -62,7 +62,7 @@ Before looking at individual operations, five rules differ fundamentally from Py
 
 Assume `m` has shape `(2, 3)` (`m { 2 3 R I 6`) and `v` is `` `2 `1 0 3 5 ``.
 
-| Task | NumPy | `pynapl` (`Lio = 0`) | Notes |
+| Task | NumPy | `napl` (`Lio = 0`) | Notes |
 | :--- | :--- | :--- | :--- |
 | Element | `m[1, 2]` | `m[1; 2]` | Semicolons separate axes |
 | Row / column | `m[1, :]` / `m[:, 2]` | `m[1;]` / `m[; 2]` | Omitted axis selects all indices |
@@ -80,7 +80,7 @@ Assume `m` has shape `(2, 3)` (`m { 2 3 R I 6`) and `v` is `` `2 `1 0 3 5 ``.
 
 Assume `a` has shape `(2, 3, 4)`.
 
-| Task | NumPy | `pynapl` (`Lio = 0`) | Notes |
+| Task | NumPy | `napl` (`Lio = 0`) | Notes |
 | :--- | :--- | :--- | :--- |
 | Append along last axis | `np.concatenate([x, y], axis=-1)` | `x , y` | Scalar right arg broadcasts automatically |
 | Stack along first axis | `np.concatenate([x, y], axis=0)` | `x ⍪ y` or `x ,[0] y` | `⍪` also promotes 1D vectors to 2D rows |
@@ -92,7 +92,7 @@ Assume `a` has shape `(2, 3, 4)`.
 
 ## 5. Rearranging and Transposing
 
-| Task | NumPy | `pynapl` (`Lio = 0`) | Notes |
+| Task | NumPy | `napl` (`Lio = 0`) | Notes |
 | :--- | :--- | :--- | :--- |
 | Reverse last / first axis | `m[:, ::-1]` / `m[::-1, :]` | `O@\| m` (`⌽m`) / `O@- m` (`⊖m`) | Axis spec `O@\|[k]` works on any axis |
 | Circular shift | `np.roll(v, -2)` | `2 O@\| v` (`2 ⌽ v`) | **Opposite sign:** positive rotates left in APL, right in `np.roll` |
@@ -104,7 +104,7 @@ Assume `a` has shape `(2, 3, 4)`.
 
 ## 6. Reductions, Scans, and Windowed Operations
 
-| Task | NumPy | `pynapl` (`Lio = 0`) | Notes |
+| Task | NumPy | `napl` (`Lio = 0`) | Notes |
 | :--- | :--- | :--- | :--- |
 | Sum along last axis | `m.sum(axis=-1)` | `+/ m` | Works for any dyadic function `f/` |
 | Sum along first axis | `m.sum(axis=0)` | `+-@/ m` (`+⌿m`) or `+/[0] m` | First-axis reduce |
@@ -120,7 +120,7 @@ Assume `a` has shape `(2, 3, 4)`.
 
 ## 7. Linear Algebra, Inner/Outer Products, and Searching
 
-| Task | NumPy | `pynapl` (`Lio = 0`) | Notes |
+| Task | NumPy | `napl` (`Lio = 0`) | Notes |
 | :--- | :--- | :--- | :--- |
 | Matrix multiply | `A @ B` | `A +.X B` (`A +.× B`) | `f.g` generalizes to any pair of functions (e.g. `S.+`, `V.^`) |
 | Outer product | `np.outer(u, v)` | `u J.X v` (`u ∘.× v`) | `J.f` works for any `f` (`J.+`, `J.=`, `J.<`, ...) |
@@ -137,7 +137,7 @@ Assume `a` has shape `(2, 3, 4)`.
 
 ## 8. Where Each Tool Fits Best
 
-Neither notation wins everywhere—the point of `pynapl` is having both in one session:
+Neither notation wins everywhere—the point of `napl` is having both in one session:
 
 - **APL tends to be cleaner for:**
   - Composing reductions, scans, inner/outer products, and windowed operations (`+/`, `+\`, `+.X`, `J.=`, `2 +/`) without hunting for specialized function names.
@@ -149,7 +149,7 @@ Neither notation wins everywhere—the point of `pynapl` is having both in one s
   - Controlling memory layout, in-place mutation, zero-copy views, and specific dtypes (`int32`, `float32`, `bool`, structured arrays).
   - Anything beyond core array primitives: eigendecompositions, SVD, FFTs, random distributions, I/O, plotting (`scipy`, `pandas`, `matplotlib`).
 
-In the `pynapl` REPL, you can mix both freely—reshape and transform in APL, hop into `)py` for `np.linalg.svd` or plotting, and continue in APL.
+In the `napl` REPL, you can mix both freely—reshape and transform in APL, hop into `)py` for `np.linalg.svd` or plotting, and continue in APL.
 
 In python, APL variables are available in a variable `v`.  If a matrix named `mat` is
 created inside APL, it can be referenced as `v.mat` in python.

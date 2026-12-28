@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Zero-global Session API, Python <-> APL interop, and interactive REPL."""
 
 from __future__ import annotations
@@ -334,7 +337,7 @@ class Session:
                 pass
             if show_banner:
                 self.env.stdout.write(
-                    'pynapl 0.1.0; '
+                    'napl 0.1.0; '
                     'type ")font" for APL touchtype font, ")py" for Python\n'
                 )
                 self.env.stdout.flush()

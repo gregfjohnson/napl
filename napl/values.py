@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Core APL array value container with strict immutability and dtype invariants.
 
 Invariants enforced by AplValue:

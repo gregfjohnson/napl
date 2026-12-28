@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Pass A tests: dfns ({@{ ... }@}), diamond (<@> / ⋄), -> branch, modified assign, lexical closures."""
 
 from __future__ import annotations
@@ -8,7 +11,7 @@ import sys
 import numpy as np
 import pytest
 
-from pynapl import AplSyntaxError, AplValueError, Session
+from napl import AplSyntaxError, AplValueError, Session
 
 
 class TestDiamondAndBranch:

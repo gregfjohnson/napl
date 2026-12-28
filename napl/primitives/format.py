@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """APL value printing and monadic/dyadic format (⍕ / J@N).
 
 Matches aplette/source/format/fp_digits.c, fp_mfmt.c, fp_dfmt.c, and print/:

@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Comparison tolerance (Qct / Lct) matching aplette/source/utility/fuzz.c."""
 
 from __future__ import annotations

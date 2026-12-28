@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Phase 2 tests: auto-promoting float64 <-> complex128 support."""
 
 from __future__ import annotations
@@ -8,8 +11,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pynapl import AplDomainError, AplValue, Session
-from pynapl.primitives.format import format_value
+from napl import AplDomainError, AplValue, Session
+from napl.primitives.format import format_value
 
 
 class TestComplexAutoPromotion:

@@ -1,6 +1,6 @@
-# `pynapl` Design Document
+# `napl` Design Document
 
-`pynapl` is a Python + NumPy reimplementation of [`aplette`](file:///home/greg/git.d/aplette) (the slimmed-down openAPL interpreter in C, ~16.2k hand-written LOC excluding generated `y.tab.c`), designed to serve both as:
+`napl` is a Python + NumPy reimplementation of [`aplette`](file:///home/greg/git.d/aplette) (the slimmed-down openAPL interpreter in C, ~16.2k hand-written LOC excluding generated `y.tab.c`), designed to serve both as:
 
 1. An **embeddable Python/NumPy array-expression engine** (`Session(io=0)`) with seamless two-way interop (`apl(...)`, `apl.repl()`, `)py`).
 2. An **`aplette`-compatible APL CLI/REPL** (`Session(io=1)`), validated against `aplette/qa/`.
@@ -26,10 +26,10 @@ Target runtime verified on this machine: **Python 3.10.12**, **NumPy 1.21.5**.
 ## 2. Architecture & Package Layout
 
 ```
-pynapl/
+napl/
 ├── pyproject.toml
 ├── DESIGN.md
-├── pynapl/
+├── napl/
 │   ├── __init__.py       # exports Session, AplValue, AplError
 │   ├── values.py         # AplValue (read-only ndarray), coercion, fill/shape helpers
 │   ├── fuzz.py           # Qct comparison tolerance matching aplette/source/utility/fuzz.c
@@ -166,8 +166,8 @@ Available at top-level **and** from inside a suspended `si` frame (`Ctrl-D` retu
 
 ### Python-First Usage Example
 ```python
-import pynapl
-apl = pynapl.Session(io=0)
+import napl
+apl = napl.Session(io=0)
 
 z = apl("a ,[3] b", a=array1, b=array2)
 

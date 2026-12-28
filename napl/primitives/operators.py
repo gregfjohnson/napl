@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """APL primitive operators: reduce, scan, compress/replicate, expand, inner/outer product.
 
 All axis specifications respect `env.io` (Lio = 0 or 1).

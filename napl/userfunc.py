@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """User-defined APL tradfns: del header parsing, labels, Qfx (Lfx), Qcr (Lcr), )read.
 
 Design invariants (DESIGN.md Section 5):

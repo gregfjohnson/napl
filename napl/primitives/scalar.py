@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Full scalar monadic and dyadic primitives + circular/trig + auto-promoting complex128.
 
 Matches aplette/source/execute/ex_dscal.c, ex_ddyad.c, scalar_monadic/, scalar_dyadic/

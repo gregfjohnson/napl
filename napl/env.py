@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Per-session runtime environment: SymbolTable, Frame stack, quad vars, callables.
 
 Zero module-level mutable state: every Session owns an independent Env.

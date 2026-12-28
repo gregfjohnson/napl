@@ -1,4 +1,7 @@
-"""Command-line entry point for pynapl (aplette-compatible io=1 default)."""
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
+"""Command-line entry point for napl (aplette-compatible io=1 default)."""
 
 from __future__ import annotations
 
@@ -13,7 +16,7 @@ from .userfunc import SessionExit
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="pynapl",
+        prog="napl",
         description="Python + NumPy APL interpreter (aplette-compatible touchtype ASCII)",
     )
     parser.add_argument(
@@ -72,7 +75,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             with open(ns.script, "r", encoding="utf-8") as fh:
                 return session.run_stream(fh, print_results=True)
         except OSError as exc:
-            sys.stderr.write(f"pynapl: {exc}\n")
+            sys.stderr.write(f"napl: {exc}\n")
             return 1
 
     if not sys.stdin.isatty():

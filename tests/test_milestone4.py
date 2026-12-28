@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """Milestone 4 unit tests: quad vars/funcs, JSON+.npz )save/)load, SymbolProxy, )py console & interop."""
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from pynapl import (
+from napl import (
     AplDomainError,
     AplImplicitError,
     AplLimitError,
@@ -20,7 +23,7 @@ from pynapl import (
     AplValueError,
     Session,
 )
-from pynapl.userfunc import SessionExit
+from napl.userfunc import SessionExit
 
 
 def _define(sess: Session, src: str) -> None:
@@ -133,14 +136,14 @@ G
         out1 = io.StringIO()
         s1.env.stdout = out1
         s1.execute_line(f")save {ws_base}")
-        saved_file = tmp_path / "my_workspace.pynapl"
+        saved_file = tmp_path / "my_workspace.napl"
         assert saved_file.exists()
 
         # Verify archive structure: meta.json + arrays.npz (no pickle!)
         with zipfile.ZipFile(saved_file, "r") as zf:
             assert set(zf.namelist()) == {"meta.json", "arrays.npz"}
             meta = json.loads(zf.read("meta.json").decode("utf-8"))
-            assert meta["format"] == "pynapl-ws"
+            assert meta["format"] == "napl-ws"
             assert meta["quad"]["io"] == 0
             assert meta["quad"]["pp"] == 12
             assert meta["quad"]["pw"] == 60

@@ -1,13 +1,13 @@
-# `pynapl` Post-v1 Roadmap (Public Release & SCALE)
+# `napl` Post-v1 Roadmap (Public Release & SCALE)
 
-With Milestones 1–4 from [DESIGN.md](DESIGN.md) complete (53 unit tests + 22/22 `aplette/qa` suites passing), this document captures the game plan for hardening `pynapl` into a robust, feature-rich, GPL-2.0 open-source release suitable for GitHub, PyPI, and conference talks/papers (e.g., SCALE).
+With Milestones 1–4 from [DESIGN.md](DESIGN.md) complete (53 unit tests + 22/22 `aplette/qa` suites passing), this document captures the game plan for hardening `napl` into a robust, feature-rich, GPL-2.0 open-source release suitable for GitHub, PyPI, and conference talks/papers (e.g., SCALE).
 
 ---
 
 ## 1. User-Facing Ergonomics (Smooth First 5 Minutes)
 
 - [ ] **Unicode APL input normalizer (alongside touchtype ASCII):**
-  Plug a second front-end normalizer into the lexer boundary ([`pynapl/lexer.py`](pynapl/lexer.py)) so both APL-touchtype ASCII (`+/ 2 3 R I 6`) and standard Unicode APL (`+/ 2 3 ⍴ ⍳6`) work seamlessly—even in the same session.
+  Plug a second front-end normalizer into the lexer boundary ([`napl/lexer.py`](napl/lexer.py)) so both APL-touchtype ASCII (`+/ 2 3 R I 6`) and standard Unicode APL (`+/ 2 3 ⍴ ⍳6`) work seamlessly—even in the same session.
 - [ ] **Interactive function listing & editing:**
   - `)list fn` — pretty-print numbered lines of a defined `TradFunc`.
   - `)edit fn` — write `Lcr` to a temp file, open `$EDITOR`, and re-define via `Lfx` on save.
@@ -16,13 +16,13 @@ With Milestones 1–4 from [DESIGN.md](DESIGN.md) complete (53 unit tests + 22/2
 - [ ] **One-shot Python escape:**
   Support `)py <expr/stmt>` (e.g., `)py plt.imshow(m); plt.show()`) for single-line Python execution without entering/exiting the sub-REPL.
 - [ ] **Debugger hooks (`)break`, `)step`):**
-  Build on top of the explicit `Frame` + `ExprMachine` trampoline in [`pynapl/evaluator.py`](pynapl/evaluator.py) so stepping and breakpoints integrate directly with `si` and `)py`.
+  Build on top of the explicit `Frame` + `ExprMachine` trampoline in [`napl/evaluator.py`](napl/evaluator.py) so stepping and breakpoints integrate directly with `si` and `)py`.
 
 ---
 
 ## 2. Modern Flat-Array APL Language Extensions
 
-`aplette` comes from the classic APL\360 / APL\11 era. To attract modern APL users (Dyalog, GNU APL, BQN, J) while preserving `pynapl`'s zero-copy NumPy architecture, prioritize modern **flat-array** APL features and leading-axis theory:
+`aplette` comes from the classic APL\360 / APL\11 era. To attract modern APL users (Dyalog, GNU APL, BQN, J) while preserving `napl`'s zero-copy NumPy architecture, prioritize modern **flat-array** APL features and leading-axis theory:
 
 ### Architectural Position: Stay Flat-Array (No General APL2 Nested Arrays)
 - **Why flat:** Every `AplValue` maps 1-to-1 to a contiguous, homogeneous NumPy `ndarray` (`float64` or `U1`). General nested/boxed arrays (`⊂`, `⊃`, `¨`, arbitrary stranding) would require `dtype=object` or boxing wrappers, sacrificing NumPy contiguity and complicating every primitive.
@@ -55,7 +55,7 @@ With Milestones 1–4 from [DESIGN.md](DESIGN.md) complete (53 unit tests + 22/2
 ## 3. Ecosystem Integration & Performance
 
 - [ ] **Jupyter / IPython magic (`%apl` / `%%apl`):**
-  Lightweight optional extension (`pynapl[jupyter]`) sharing the notebook's live NumPy namespace for exploratory data science workflows.
+  Lightweight optional extension (`napl[jupyter]`) sharing the notebook's live NumPy namespace for exploratory data science workflows.
 - [ ] **Pandas / SciPy convenience adapters:**
   Smooth helpers at the Python boundary (e.g., extracting numeric/string arrays from `pandas.DataFrame` / `Series` cleanly without breaking `AplValue` homogeneity invariants).
 - [ ] **Vectorize remaining Python-loop primitives:**
@@ -82,8 +82,8 @@ With Milestones 1–4 from [DESIGN.md](DESIGN.md) complete (53 unit tests + 22/2
   Add full GPL-2.0 license text and clear lineage/attribution note (clean-room Python + NumPy reimplementation inspired by and validated against `aplette` / openAPL, also GPL-2.0).
 - [ ] **`README.md`:**
   - 30-second terminal recording (`asciinema` / GIF) demonstrating APL array manipulation → `)py` → `scipy`/`matplotlib` → back to APL.
-  - Side-by-side "NumPy vs. `pynapl`" cheat sheet highlighting `Session(io=0)` axis parity.
-  - Install instructions (`pip install pynapl`) and touchtype + Unicode reference table.
+  - Side-by-side "NumPy vs. `napl`" cheat sheet highlighting `Session(io=0)` axis parity.
+  - Install instructions (`pip install napl`) and touchtype + Unicode reference table.
 - [ ] **Packaging & distribution:**
   Complete `pyproject.toml` metadata (license, author, repository URLs, classifiers, optional `[jupyter]` / `[dev]` extras) and verify wheel/sdist builds for PyPI.
 
@@ -92,7 +92,7 @@ With Milestones 1–4 from [DESIGN.md](DESIGN.md) complete (53 unit tests + 22/2
 ## 6. Conference Paper / SCALE Talk Storyboard
 
 1. **Motivation:** NumPy is the numerical backbone of Python, yet exploratory multi-dimensional array manipulation is verbose. Pairing APL notation with the full Python scientific stack gives the best of both worlds.
-2. **Systems & PL highlights inside `pynapl`:**
+2. **Systems & PL highlights inside `napl`:**
    - **Live right-to-left evaluation** with a concise loop invariant handling classic APL mid-line `⎕FX` valence transitions without a static parser.
    - **Explicit `Frame` + `ExprMachine` trampoline** eliminating Python's call-stack recursion limit while enabling live `)py` inspection and repair *inside* a suspended APL call stack.
    - **Ownership & immutability invariants** (`write=False` internal arrays + copy-on-write + live `v` proxy with read-through bare reads and explicit `v.push()`) preserving APL value semantics across the Python boundary.

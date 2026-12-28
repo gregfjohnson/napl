@@ -1,3 +1,6 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 r"""Tests for Pass B: first-class operators (⍨, ∘, ⍤, ⍣, general /, \, N-wise /) & tacit trains."""
 
 from __future__ import annotations
@@ -5,8 +8,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from pynapl import Session
-from pynapl.errors import AplDomainError, AplLengthError, AplSyntaxError
+from napl import Session
+from napl.errors import AplDomainError, AplLengthError, AplSyntaxError
 
 
 class TestCommuteOperator:

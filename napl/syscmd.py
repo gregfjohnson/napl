@@ -1,7 +1,10 @@
+# Copyright (C) 2026 Greg Johnson
+# SPDX-License-Identifier: GPL-2.0-only
+
 """APL system commands, Python-native workspace serialization (JSON + .npz), and )py console.
 
 Workspace format (DESIGN.md Section 1 & 9):
-- Single zip archive (`<name>.pynapl` by default) containing:
+- Single zip archive (`<name>.napl` by default) containing:
     - `meta.json`: UTF-8 JSON metadata (format version, quad vars, var descriptors, TradFunc sources)
     - `arrays.npz`: NumPy compressed archive of non-empty variable arrays (loaded with allow_pickle=False)
 - Zero pickle: safe, portable, and preserves exact shapes (including empty shapes) and dtypes.
@@ -38,8 +41,8 @@ from .values import AplValue
 if TYPE_CHECKING:
     from .session import Session
 
-WORKSPACE_EXT = ".pynapl"
-WORKSPACE_FORMAT = "pynapl-ws"
+WORKSPACE_EXT = ".napl"
+WORKSPACE_FORMAT = "napl-ws"
 WORKSPACE_VERSION = 1
 
 # Touchtype cheat sheet matching aplette/source/parser/font_map.c
@@ -356,7 +359,7 @@ def save_workspace(session: Session, path: str | os.PathLike[str]) -> Path:
 
 
 def load_workspace(session: Session, path: str | os.PathLike[str]) -> Path:
-    """Load a pynapl JSON + .npz workspace (allow_pickle=False) and run Llx if set."""
+    """Load a napl JSON + .npz workspace (allow_pickle=False) and run Llx if set."""
     in_path = _resolve_load_path(path)
     if not in_path.exists():
         raise AplDomainError(f"workspace file not found: '{in_path}'")
@@ -593,7 +596,7 @@ def run_py_console(session: Session) -> None:
     is_tty = console._is_tty
 
     banner = (
-        "pynapl Python console — bare reads see APL symbols; write back via v.name = ... or v.push('name')\n"
+        "napl Python console — bare reads see APL symbols; write back via v.name = ... or v.push('name')\n"
         "Locals: apl (Session), v (SymbolProxy), np (NumPy). Ctrl-D or exit() to return to APL."
         if is_tty
         else ""
