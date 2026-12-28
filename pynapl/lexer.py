@@ -47,8 +47,8 @@ class TokenKind(Enum):
     RPAR = "RPAR"            # )
     LBKT = "LBKT"            # [
     RBKT = "RBKT"            # ]
-    LBRACE = "LBRACE"        # {  (dfn open, from (@{)
-    RBRACE = "RBRACE"        # }  (dfn close, from } or )@})
+    LBRACE = "LBRACE"        # {  (dfn open, from {@{)
+    RBRACE = "RBRACE"        # }  (dfn close, from }@} or })
     SEMI = "SEMI"            # ;
     COLON = "COLON"          # :
     SYSCMD = "SYSCMD"        # )command ...
@@ -90,8 +90,8 @@ OVERSTRIKE_TABLE: Dict[Tuple[str, str], Tuple[TokenKind, str]] = {
     ("C", "J"): (TokenKind.OP, "⍝"),       # comment (handled specially)
     # Modern touchtype overstrikes
     ("<", ">"): (TokenKind.DIAMOND, "⋄"),  # diamond statement separator
-    ("(", "{"): (TokenKind.LBRACE, "{"),   # dfn open
-    (")", "}"): (TokenKind.RBRACE, "}"),   # dfn close (alt)
+    ("{", "{"): (TokenKind.LBRACE, "{"),   # dfn open
+    ("}", "}"): (TokenKind.RBRACE, "}"),   # dfn close
     (":", "~"): (TokenKind.COMMUTE, "⍨"),  # commute / selfie (~@:)
     (":", "J"): (TokenKind.RANK, "⍤"),     # rank operator (J@:)
     ("*", ":"): (TokenKind.POWER, "⍣"),    # power operator (*@:)
@@ -399,7 +399,7 @@ def _check_balanced_delimiters(tokens: List[Token]) -> None:
                 raise AplSyntaxError(f"unmatched '}}' at column {tok.pos}")
             stack.pop()
     if stack:
-        opener = {TokenKind.LPAR: "(", TokenKind.LBKT: "[", TokenKind.LBRACE: "(@{"}[stack[-1]]
+        opener = {TokenKind.LPAR: "(", TokenKind.LBKT: "[", TokenKind.LBRACE: "{@{"}[stack[-1]]
         raise AplSyntaxError(f"unclosed '{opener}'")
 
 

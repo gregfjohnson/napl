@@ -2347,7 +2347,7 @@ def eval_dfn(
     lhs: Optional[AplValue],
     rhs: AplValue,
 ) -> Any:
-    """Evaluate a lexically-scoped Dfn (`(@{ ... }` / `{ ... }`).
+    """Evaluate a lexically-scoped Dfn (`{@{ ... }@}` / `{@{ ... }`).
 
     Bindings installed in fresh `LexicalScope(parent=dfn.captured_scope)`:
         W, ⍵ -> right argument

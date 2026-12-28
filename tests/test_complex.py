@@ -132,3 +132,40 @@ class TestComplexAutoPromotion:
         s2.load(ws)
         assert s2.get("spec").dtype == np.complex128
         np.testing.assert_array_equal(s2.get("spec"), np.fft.fft(sig))
+
+    def test_dyadic_format_complex_fixed_scientific_overflow_and_matrix(self) -> None:
+        s = Session(io=0)
+
+        # Fixed-point scalar: full width covers re + 'J' + im, precision applies to both
+        assert "".join(s("12 2 J@N 3.14159J`2.71828").tolist()) == "  3.14J`2.72"
+        assert "".join(s("0 2 J@N 3.14159J`2.71828").tolist()) == "3.14J`2.72"
+
+        # Overflow fills full width with '*'
+        assert "".join(s("8 2 J@N 3.14159J`2.71828").tolist()) == "********"
+
+        # Negative tiny imaginary part rounds cleanly to 0.00 (no negative zero)
+        assert "".join(s("10 2 J@N 1J`1e`16").tolist()) == " 1.00J0.00"
+
+        # Scientific notation (d < 0): applies |d| sig figs to both parts
+        assert "".join(s("16 `3 J@N 12.34J`0.00567").tolist()) == " 1.23e1J`5.67e`3"
+        assert "".join(s("10 `3 J@N 12.34J`0.00567").tolist()) == "**********"
+
+        # Round-trip formatted complex vector through execute (B@J)
+        fmt_vec = "".join(s("14 2 J@N 1.25J`2.5 0J3.75 4").tolist())
+        assert fmt_vec == "    1.25J`2.50     0.00J3.75          4.00"
+        np.testing.assert_allclose(s(f"B@J '{fmt_vec}'"), [1.25 - 2.5j, 3.75j, 4.0])
+
+        # Matrix with per-column (w, d) pairs and mixed real/complex entries (e.g. fmat)
+        s("fmat { * 0J1 X (I 4) J.X I 4")
+        grid = s("14 2 J@N fmat")
+        assert grid.shape == (4, 56)
+        rows = ["".join(r.tolist()) for r in grid]
+        assert rows[0] == "          1.00          1.00          1.00          1.00"
+        assert rows[1] == "          1.00     0.54J0.84    `0.42J0.91    `0.99J0.14"
+
+        # Per-column specs (2 * ncol) on 2x2 complex matrix
+        m_grid = s("8 1 12 2 J@N 2 2 R 1J2 3.456J`7.891 5 0J1.234")
+        assert m_grid.shape == (2, 20)
+        m_rows = ["".join(r.tolist()) for r in m_grid]
+        assert m_rows[0] == " 1.0J2.0  3.46J`7.89"
+        assert m_rows[1] == "     5.0   0.00J1.23"

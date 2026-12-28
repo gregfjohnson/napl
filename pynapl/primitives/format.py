@@ -312,13 +312,63 @@ def apply_format_monadic(rhs: AplValue, env: Env) -> AplValue:
 # ---------------------------------------------------------------------------
 
 
-def _format_one_dfmt(x: float, width: int, dec: int) -> str:
-    """Format a single number for dyadic format (width, dec) matching aplette fp2char_paded.c."""
+def _format_real_raw(x: float, dec: int) -> str:
+    """Format a single finite/non-finite real float with precision `dec` and no width padding."""
     if math.isnan(x):
+        return "NaN"
+    if math.isinf(x):
+        return "`inf" if x < 0 else "inf"
+
+    if dec < 0:
+        sig = -dec
+        d_places = sig - 1
+        if x == 0.0:
+            neg = False
+            body = f"{0.0:.{d_places}e}"
+        else:
+            neg = x < 0.0
+            body = f"{abs(x):.{d_places}e}"
+        mant_part, exp_part = body.split("e")
+        exp_sign = exp_part[0]
+        exp_digits = exp_part[1:].lstrip("0") or "0"
+        apl_sign = "`" if neg else ""
+        apl_exp_sign = "`" if exp_sign == "-" else ""
+        return f"{apl_sign}{mant_part}e{apl_exp_sign}{exp_digits}"
+
+    rounded = round(x, dec)
+    if rounded == 0.0:
+        neg = False
+        ax = 0.0
+    else:
+        neg = rounded < 0.0
+        ax = abs(rounded)
+    return ("`" if neg else "") + f"{ax:.{dec}f}"
+
+
+def _format_one_dfmt(x: float | complex, width: int, dec: int) -> str:
+    """Format a single real or complex number for dyadic format (width, dec).
+
+    For complex numbers with non-zero imaginary part, `dec` applies to both real
+    and imaginary parts (`reJim`) and `width` is the total field width.
+    """
+    if isinstance(x, (complex, np.complexfloating)):
+        re = float(x.real)
+        im = float(x.imag)
+        if im == 0.0:
+            return _format_one_dfmt(re, width, dec)
+        raw = f"{_format_real_raw(re, dec)}J{_format_real_raw(im, dec)}"
+        if width == 0:
+            return raw
+        if len(raw) > width:
+            return "*" * width
+        return raw.rjust(width)
+
+    x_f = float(x)
+    if math.isnan(x_f):
         s = "NaN"
         return ("*" * width) if (width > 0 and len(s) > width) else s.rjust(width)
-    if math.isinf(x):
-        s = "`inf" if x < 0 else "inf"
+    if math.isinf(x_f):
+        s = "`inf" if x_f < 0 else "inf"
         return ("*" * width) if (width > 0 and len(s) > width) else s.rjust(width)
 
     if dec < 0:
@@ -328,7 +378,7 @@ def _format_one_dfmt(x: float, width: int, dec: int) -> str:
         sig = -dec
         d_places = sig - 1
         fmt_w = max(0, width - 1) if width > 0 else 0
-        raw = f"{x:+{fmt_w}.{d_places}e}"
+        raw = f"{x_f:+{fmt_w}.{d_places}e}"
 
         # Split leading spaces, sign, mantissa, 'e', exp_sign, exp_digits
         stripped = raw.lstrip(" ")
@@ -339,7 +389,7 @@ def _format_one_dfmt(x: float, width: int, dec: int) -> str:
         exp_sign = exp_part[0]
         exp_digits = exp_part[1:].lstrip("0") or "0"
 
-        apl_sign = "`" if (sign_ch == "-" and x != 0.0) else " "
+        apl_sign = "`" if (sign_ch == "-" and x_f != 0.0) else " "
         apl_exp_sign = "`" if exp_sign == "-" else ""
         collapsed = (" " * lead_spaces) + apl_sign + mant_part + "e" + apl_exp_sign + exp_digits
 
@@ -350,15 +400,7 @@ def _format_one_dfmt(x: float, width: int, dec: int) -> str:
         return collapsed.ljust(width)
     else:
         # Fixed-point format with `dec` digits after decimal point
-        rounded = round(x, dec)
-        if rounded == 0.0:
-            neg = False
-            ax = 0.0
-        else:
-            neg = rounded < 0.0
-            ax = abs(rounded)
-        body = f"{ax:.{dec}f}"
-        raw = ("`" if neg else "") + body
+        raw = _format_real_raw(x_f, dec)
         if width == 0:
             return raw
         if len(raw) > width:
@@ -367,10 +409,9 @@ def _format_one_dfmt(x: float, width: int, dec: int) -> str:
 
 
 def apply_format_dyadic(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
-    """Dyadic `L ⍕ R` matching aplette/source/format/fp_dfmt.c."""
+    """Dyadic `L ⍕ R` matching aplette/source/format/fp_dfmt.c (extended to complex)."""
     if not lhs.is_numeric or not rhs.is_numeric:
         raise AplDomainError("dyadic format requires numeric operands")
-    rhs_real = rhs.require_real(env.ct)
     if lhs.rank > 1:
         raise AplLengthError("dyadic format left argument must be a vector")
 
@@ -397,8 +438,8 @@ def apply_format_dyadic(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
     if rhs.rank <= 1:
         if rhs.size == 0:
             return AplValue.empty_char((total_width,))
-        vals = [float(rhs.arr.item())] if rhs.rank == 0 else rhs.arr.tolist()
-        pieces = [_format_one_dfmt(float(v), w, d) for v, (w, d) in zip(vals, pairs)]
+        vals = [rhs.arr.item()] if rhs.rank == 0 else rhs.arr.tolist()
+        pieces = [_format_one_dfmt(v, w, d) for v, (w, d) in zip(vals, pairs)]
         text = "".join(pieces)
         return AplValue.from_array_unchecked(np.array(list(text), dtype=CHAR_DTYPE))
 
@@ -408,7 +449,7 @@ def apply_format_dyadic(lhs: AplValue, rhs: AplValue, env: Env) -> AplValue:
 
     flat_rows = rhs.arr.reshape((-1, ncol))
     formatted_rows = [
-        "".join(_format_one_dfmt(float(v), w, d) for v, (w, d) in zip(row, pairs))
+        "".join(_format_one_dfmt(v, w, d) for v, (w, d) in zip(row, pairs))
         for row in flat_rows.tolist()
     ]
 

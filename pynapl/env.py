@@ -71,7 +71,7 @@ class LexicalScope:
 
 @dataclass
 class Dfn(AplCallable):
-    """Lexical anonymous APL function (`(@{ ... }` / `{ ... }`)."""
+    """Lexical anonymous APL function (`{@{ ... }@}` / `{@{ ... }`)."""
 
     body_tokens: List[Any]
     captured_scope: Optional[LexicalScope] = None

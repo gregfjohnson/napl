@@ -37,8 +37,8 @@ class TestCommuteOperator:
         # Unicode ⍨ and with dfn
         assert float(s.eval("×⍨ 6")) == pytest.approx(36.0)
         assert float(s.eval("2 ÷⍨ 10")) == pytest.approx(5.0)
-        assert float(s.eval("10 (@{ A - W } ~@: 3")) == pytest.approx(-7.0)
-        assert float(s.eval("10 ((@{ A - W } ~@:) 3")) == pytest.approx(-7.0)
+        assert float(s.eval("10 {@{ A - W }@} ~@: 3")) == pytest.approx(-7.0)
+        assert float(s.eval("10 ({@{ A - W }@} ~@:) 3")) == pytest.approx(-7.0)
 
 
 class TestBindAndBesideOperators:
@@ -72,7 +72,7 @@ class TestBindAndBesideOperators:
             s.eval("1 2 J.X 3 4"), [[3.0, 4.0], [6.0, 8.0]]
         )
         np.testing.assert_allclose(
-            s.eval("1 2 J.(@{ A + 10 X W } 3 4"),
+            s.eval("1 2 J.{@{ A + 10 X W }@} 3 4"),
             [[31.0, 41.0], [32.0, 42.0]],
         )
 
@@ -97,21 +97,21 @@ class TestPowerOperator:
         assert float(s.eval("3 (+ *@: 4) 10")) == pytest.approx(22.0)
 
         # Fixed point: Newton-Raphson sqrt(2) (both unparenthesized and parenthesized)
-        assert float(s.eval("(@{ 0.5 X W + 2 % W } *@: = 1")) == pytest.approx(
+        assert float(s.eval("{@{ 0.5 X W + 2 % W }@} *@: = 1")) == pytest.approx(
             np.sqrt(2.0), rel=1e-12
         )
-        assert float(s.eval("((@{ 0.5 X W + 2 % W } *@: =) 1")) == pytest.approx(
+        assert float(s.eval("({@{ 0.5 X W + 2 % W }@} *@: =) 1")) == pytest.approx(
             np.sqrt(2.0), rel=1e-12
         )
 
         # Fixed point on vector using match `≡`
         np.testing.assert_allclose(
-            s.eval("(@{ 0 S W - 1 } *@: ≡ 3 1 2"), [0.0, 0.0, 0.0]
+            s.eval("{@{ 0 S W - 1 }@} *@: ≡ 3 1 2"), [0.0, 0.0, 0.0]
         )
 
-        # Unicode ⍣ (note `{` stays assign; dfn opens with `(@{`)
+        # Unicode ⍣ (note `{` stays assign; dfn opens with `{@{`)
         assert float(s.eval("(2∘×⍣3) 5")) == pytest.approx(40.0)
-        assert float(s.eval("((@{ 0.5×⍵+2÷⍵ }⍣=) 1")) == pytest.approx(
+        assert float(s.eval("({@{ 0.5×⍵+2÷⍵ }@}⍣=) 1")) == pytest.approx(
             np.sqrt(2.0), rel=1e-12
         )
 
@@ -173,16 +173,16 @@ class TestGeneralReduceScanAndNWise:
     def test_general_callable_reduce_and_scan(self) -> None:
         s = Session(io=1)
         # Right-to-left fold: 1 + 2*(2 + 2*3) = 17
-        assert float(s.eval("(@{ A + 2 X W } / 1 2 3")) == pytest.approx(17.0)
+        assert float(s.eval("{@{ A + 2 X W }@} / 1 2 3")) == pytest.approx(17.0)
         np.testing.assert_allclose(
-            s.eval("(@{ A + 2 X W } \\ 1 2 3"), [1.0, 5.0, 17.0]
+            s.eval("{@{ A + 2 X W }@} \\ 1 2 3"), [1.0, 5.0, 17.0]
         )
         # Matrix last-axis & first-axis general reduction
         np.testing.assert_allclose(
-            s.eval("(@{ A + 2 X W } / (2 3 R I 6)"), [17.0, 38.0]
+            s.eval("{@{ A + 2 X W }@} / (2 3 R I 6)"), [17.0, 38.0]
         )
         np.testing.assert_allclose(
-            s.eval("(@{ A + 2 X W } -@/ (2 3 R I 6)"), [9.0, 12.0, 15.0]
+            s.eval("{@{ A + 2 X W }@} -@/ (2 3 R I 6)"), [9.0, 12.0, 15.0]
         )
 
         # Tradfn reduction & scan

@@ -82,7 +82,7 @@ _FONT_MAP: List[Tuple[str, str]] = [
     ("L", "quad (Lio Lct Lpp Lpw Lav)"),
     ("->", "right arrow (branch)"),
     ("<@>", "diamond (statement sep)"),
-    ("(@{ ... }", "dfn (A=left, W=right)"),
+    ("{@{ ... }@}", "dfn (A=left, W=right)"),
     ("~@:", "commute / selfie"),
     ("J@:", "rank"),
     ("*@:", "power"),
