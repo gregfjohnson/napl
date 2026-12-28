@@ -486,3 +486,59 @@ G
             s.execute_line(")font")
         with pytest.raises(AplSyntaxError):
             s.execute_line(")help nonexistent")
+
+    def test_py_console_pythonstartup_hint_and_startup_helper(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """`)py` hints `startup()` until PYTHONSTARTUP runs, then suppresses the hint."""
+        startup_file = tmp_path / ".python"
+        startup_file.write_text(
+            "import math\n"
+            "STARTUP_VAL = 123\n"
+            "def sq_plus_one(x):\n"
+            "    return math.floor(x) ** 2 + 1\n",
+            encoding="utf-8",
+        )
+
+        # 1. With PYTHONSTARTUP unset: no hint in TTY banner
+        monkeypatch.delenv("PYTHONSTARTUP", raising=False)
+        err_no_env = io.StringIO()
+        s_no_env = Session(io=0, stdout=io.StringIO(), stderr=err_no_env)
+        with (
+            patch.object(sys.stdin, "isatty", return_value=True),
+            patch("builtins.input", side_effect=["exit()"]),
+        ):
+            s_no_env.execute_line(")py")
+        assert "startup()" not in err_no_env.getvalue()
+
+        # 2. With PYTHONSTARTUP set: first TTY entry shows hint; running startup() loads
+        #    definitions into py_globals without polluting APL, and second entry omits hint.
+        monkeypatch.setenv("PYTHONSTARTUP", str(startup_file))
+        out = io.StringIO()
+        err = io.StringIO()
+        s = Session(io=0, stdout=out, stderr=err)
+
+        with (
+            patch.object(sys.stdin, "isatty", return_value=True),
+            patch("builtins.input", side_effect=["startup()", "print(STARTUP_VAL, sq_plus_one(4.9))", "exit()"]),
+        ):
+            s.execute_line(")py")
+
+        assert f"Type startup() to run {startup_file} (PYTHONSTARTUP)." in err.getvalue()
+        assert out.getvalue().strip() == "123 17"
+        assert "STARTUP_VAL" not in s.env.symtab
+        assert s._py_startup_loaded is True
+
+        # Re-entering )py: hint is gone, and loaded startup symbols persist!
+        out2 = io.StringIO()
+        err2 = io.StringIO()
+        s.env.stdout = out2
+        s.env.stderr = err2
+        with (
+            patch.object(sys.stdin, "isatty", return_value=True),
+            patch("builtins.input", side_effect=["print(sq_plus_one(5.2))", "exit()"]),
+        ):
+            s.execute_line(")py")
+
+        assert "startup()" not in err2.getvalue()
+        assert out2.getvalue().strip() == "26"

@@ -73,6 +73,7 @@ class Session:
         self._defining_lines: Optional[List[str]] = None
         self._py_console_depth: int = 0
         self._py_globals: Optional[Dict[str, Any]] = None
+        self._py_startup_loaded: bool = False
         self._proxy = SymbolProxy(self)
 
     # ------------------------------------------------------------------

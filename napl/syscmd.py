@@ -667,6 +667,15 @@ class _ReturnToApl:
         return "Use exit() or Ctrl-D (i.e. EOF) to return to APL"
 
 
+def _get_pythonstartup_path() -> Optional[Path]:
+    """Return expanded PYTHONSTARTUP Path if set and pointing to an existing file."""
+    raw = os.environ.get("PYTHONSTARTUP", "").strip()
+    if not raw:
+        return None
+    p = Path(raw).expanduser()
+    return p if p.is_file() else None
+
+
 def run_py_console(session: Session) -> None:
     """Drop into an interactive Python console with live (apl, v, np) handles.
 
@@ -678,12 +687,30 @@ def run_py_console(session: Session) -> None:
     """
     if session._py_globals is None:
         _return = _ReturnToApl()
+
+        def _run_startup(path: Optional[str | os.PathLike[str]] = None) -> None:
+            """Execute PYTHONSTARTUP (or an explicit Python script) into )py globals."""
+            is_default = path is None
+            if path is None:
+                raw = os.environ.get("PYTHONSTARTUP", "").strip()
+                if not raw:
+                    raise FileNotFoundError("PYTHONSTARTUP is not set")
+                target = Path(raw).expanduser()
+            else:
+                target = Path(path).expanduser()
+            src = target.read_text(encoding="utf-8")
+            assert session._py_globals is not None
+            exec(compile(src, str(target), "exec"), session._py_globals)
+            if is_default:
+                session._py_startup_loaded = True
+
         session._py_globals = {
             "__name__": "__console__",
             "__doc__": None,
             "apl": session,
             "v": session.v,
             "np": np,
+            "startup": _run_startup,
             "exit": _return,
             "quit": _return,
         }
@@ -692,12 +719,19 @@ def run_py_console(session: Session) -> None:
     console = _AplPythonConsole(session, py_globals, layered_locals)
     is_tty = console._is_tty
 
-    banner = (
-        "napl Python console — bare reads see APL symbols; write back via v.name = ... or v.push('name')\n"
-        "Locals: apl (Session), v (SymbolProxy), np (NumPy). Ctrl-D or exit() to return to APL."
-        if is_tty
-        else ""
-    )
+    if is_tty:
+        banner_lines = [
+            "napl Python console — bare reads see APL symbols; write back via v.name = ... or v.push('name')",
+            "Locals: apl (Session), v (SymbolProxy), np (NumPy). Ctrl-D or exit() to return to APL.",
+        ]
+        startup_path = _get_pythonstartup_path()
+        if startup_path is not None and not session._py_startup_loaded:
+            banner_lines.append(
+                f"Type startup() to run {startup_path} (PYTHONSTARTUP)."
+            )
+        banner = "\n".join(banner_lines)
+    else:
+        banner = ""
     exitmsg = "Returning to APL." if is_tty else ""
 
     proxy_stack: List[Dict[str, Any]] = object.__getattribute__(session.v, "_py_globals_stack")
