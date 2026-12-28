@@ -20,6 +20,7 @@ from napl import (
     AplImplicitError,
     AplLimitError,
     AplRankError,
+    AplSyntaxError,
     AplValueError,
     Session,
 )
@@ -409,3 +410,79 @@ G
 
         combined = out.getvalue() + err.getvalue()
         assert combined.count("Returning to APL.") == 1
+
+    def test_py_console_persists_globals_across_roundtrips_per_session(self) -> None:
+        """Imports, defs, and Python vars persist across )py round-trips, isolated per Session."""
+        out = io.StringIO()
+        err = io.StringIO()
+        s = Session(io=0, stdout=out, stderr=err)
+        s.let(a=np.array([1.0, 2.0]))
+
+        # First )py visit: import math, define helper & scratch variable
+        s.env.stdin = io.StringIO(
+            "import math\n"
+            "def scale(x):\n"
+            "    return x * factor\n"
+            "\n"
+            "factor = 10\n"
+            "exit()\n"
+        )
+        s.execute_line(")py")
+        assert err.getvalue().strip() == ""
+
+        # Modify APL variable back in APL
+        s.execute_line("a { 3 4")
+
+        # Second )py visit: math, scale, factor persist AND bare `a` sees updated APL value!
+        s.env.stdin = io.StringIO(
+            "res = scale(a) + math.floor(1.9)\n"
+            "v.push('res')\n"
+            "exit()\n"
+        )
+        s.execute_line(")py")
+        assert err.getvalue().strip() == ""
+        np.testing.assert_array_equal(s.get("res"), [31.0, 41.0])
+
+        # A separate Session has an isolated Python namespace (no shared global state)
+        err2 = io.StringIO()
+        s2 = Session(io=0, stdin=io.StringIO("print('factor' in globals())\nexit()\n"), stdout=io.StringIO(), stderr=err2)
+        s2.execute_line(")py")
+        assert err2.getvalue().strip() == ""
+        assert s2.env.stdout.getvalue().strip() == "False"
+
+    def test_help_system_command_and_removed_font(self) -> None:
+        """`)help` lists aligned subcategories, dispatches each topic, and replaces `)font`."""
+        out = io.StringIO()
+        s = Session(io=1, stdout=out)
+
+        s.execute_line(")help")
+        lines = out.getvalue().strip().splitlines()
+        assert lines == [
+            ")help font    - APL touchtype font",
+            ')help command - ")" system commands',
+            ")help circle  - monadic and dyadic O / ○ operations",
+            ")help quad    - quad L / ⎕ variables and functions",
+        ]
+        # Verify '-' is vertically aligned across all index lines
+        assert len({ln.index("-") for ln in lines}) == 1
+
+        for topic, expected_substr in [
+            ("font", "invert (domino)"),
+            ("command", ")help [topic]"),
+            ("commands", ")clear"),
+            ("circle", "12 O x / `12 O x"),
+            ("quad", "Lio / ⎕IO"),
+        ]:
+            out.seek(0)
+            out.truncate(0)
+            s.execute_line(f")help {topic}")
+            text = out.getvalue()
+            assert expected_substr in text
+            if topic != "font":
+                topic_lines = text.strip().splitlines()
+                assert len({ln.index(" - ") for ln in topic_lines}) == 1
+
+        with pytest.raises(AplSyntaxError):
+            s.execute_line(")font")
+        with pytest.raises(AplSyntaxError):
+            s.execute_line(")help nonexistent")

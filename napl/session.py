@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import Any, Callable, List, Optional, TextIO, Tuple
+from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple
 
 import numpy as np
 
@@ -72,6 +72,7 @@ class Session:
         register_builtin_quad_funcs(self.env)
         self._defining_lines: Optional[List[str]] = None
         self._py_console_depth: int = 0
+        self._py_globals: Optional[Dict[str, Any]] = None
         self._proxy = SymbolProxy(self)
 
     # ------------------------------------------------------------------
@@ -338,7 +339,7 @@ class Session:
             if show_banner:
                 self.env.stdout.write(
                     'napl 0.1.0; '
-                    'type ")font" for APL touchtype font, ")py" for Python\n'
+                    'type ")help" for help, ")py" for Python\n'
                 )
                 self.env.stdout.flush()
 

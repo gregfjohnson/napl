@@ -39,7 +39,7 @@ napl          # classic 1-origin mode (Lio = 1)
 napl --io 0   # 0-origin mode aligned with NumPy indexing
 ```
 
-Inside the REPL, type `)font` for a two-column touchtype cheat sheet, `)py` to enter Python, and `)off` to exit:
+Inside the REPL, type `)help` for help topics (`)help font`, `)help command`, `)help circle`, `)help quad`), `)py` to enter Python, and `)off` to exit:
 
 ```text
       m { 3 3 R 2 1 0 1 3 1 0 1 2
@@ -105,7 +105,7 @@ print(apl.v.hyp([3, 4]))              # 5.0
 | `%@L` | `⌹` | matrix inverse / least-squares solve (domino) |
 | `J@C` | `⍝` | comment to end of line |
 
-Run `)font` in the REPL for the complete table, or `)copy modern` to load readable wrapper functions (`tally`, `match`, `where`, `table`, `unique`, `union`, `intersect`, `without`, `find`, ...) for modern Unicode primitives.
+Run `)help font` in the REPL for the complete table, or `)copy modern` to load readable wrapper functions (`tally`, `match`, `where`, `table`, `unique`, `union`, `intersect`, `without`, `find`, ...) for modern Unicode primitives.
 
 ## Running Tests
 

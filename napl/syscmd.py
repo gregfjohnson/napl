@@ -110,6 +110,82 @@ _FONT_MAP: List[Tuple[str, str]] = [
 ]
 
 
+def _format_aligned_pairs(items: List[Tuple[str, str]]) -> str:
+    width = max(len(k) for k, _ in items)
+    return "\n".join(f"{k:<{width}} - {desc}" for k, desc in items)
+
+
+_HELP_TOPICS: List[Tuple[str, str]] = [
+    ("font", "APL touchtype font"),
+    ("command", '")" system commands'),
+    ("circle", "monadic and dyadic O / ○ operations"),
+    ("quad", "quad L / ⎕ variables and functions"),
+]
+
+_HELP_ALIASES: Dict[str, str] = {
+    "fonts": "font",
+    "commands": "command",
+    "circles": "circle",
+    "quads": "quad",
+}
+
+_COMMAND_HELP: List[Tuple[str, str]] = [
+    (")clear", "clear workspace (reset vars, fns, and si)"),
+    (")vars", "list defined variables"),
+    (")fns", "list defined functions"),
+    (")erase <names>", "erase one or more variables or functions"),
+    (")save <file>", "save workspace to <file>.napl (JSON + .npz)"),
+    (")load <file>", "clear workspace and load <file>.napl"),
+    (")copy <file>", "copy vars and fns from <file>.napl (e.g. )copy modern)"),
+    (")read <file>", "read function definition(s) from text file"),
+    (")digits [n]", "query or set print precision (Lpp)"),
+    (")width [n]", "query or set line wrap width (Lpw)"),
+    (")si", "display state indicator (suspended call stack)"),
+    (")sic", "clear state indicator (unwind call stack)"),
+    (")py", "enter interactive Python console (exit() / Ctrl-D returns)"),
+    (")help [topic]", "show help topics or help for a topic"),
+    (")off", "exit napl"),
+]
+
+_CIRCLE_HELP: List[Tuple[str, str]] = [
+    ("O x", "pi * x (monadic)"),
+    ("0 O x", "sqrt(1 - x^2)"),
+    ("1 O x / `1 O x", "sin(x) / arcsin(x)"),
+    ("2 O x / `2 O x", "cos(x) / arccos(x)"),
+    ("3 O x / `3 O x", "tan(x) / arctan(x)"),
+    ("4 O x / `4 O x", "sqrt(1 + x^2) / sqrt(x^2 - 1)"),
+    ("5 O x / `5 O x", "sinh(x) / arcsinh(x)"),
+    ("6 O x / `6 O x", "cosh(x) / arccosh(x)"),
+    ("7 O x / `7 O x", "tanh(x) / arctanh(x)"),
+    ("8 O x / `8 O x", "sqrt(-1 - x^2) / -sqrt(-1 - x^2)"),
+    ("9 O x / `9 O x", "real part Re(x) / identity x"),
+    ("10 O x / `10 O x", "magnitude |x| / complex conjugate"),
+    ("11 O x / `11 O x", "imaginary part Im(x) / i * x"),
+    ("12 O x / `12 O x", "phase arg(x) (rad) / exp(i * x)"),
+]
+
+_QUAD_HELP: List[Tuple[str, str]] = [
+    ("L / ⎕", "evaluated input (read) or display output (assign)"),
+    ("'@L / ⍞", "raw character input (read) or output without newline (assign)"),
+    ("Lio / ⎕IO", "index origin (0 or 1; default 1 in CLI, 0 in Python)"),
+    ("Lct / ⎕CT", "comparison tolerance (default 1e-13; 0 for exact)"),
+    ("Lpp / ⎕PP", "print precision (significant digits, default 9)"),
+    ("Lpw / ⎕PW", "print width (line wrap column, default 72)"),
+    ("Llx / ⎕LX", "latent expression executed automatically on )load"),
+    ("Lav / ⎕AV", "atomic vector of 256 characters (read-only)"),
+    ("Lts / ⎕TS", "timestamp [Y M D h m s ms] (read-only)"),
+    ("Largv / ⎕ARGV", "script command-line arguments matrix (read-only)"),
+    ("Lai / ⎕AI", "account info [0 0 0 0] (read-only)"),
+    ("Lfx / ⎕FX", "fix function from character matrix -> function name"),
+    ("Lcr / ⎕CR", "canonical representation of function name -> char matrix"),
+    ("Lnc / ⎕NC", "name class: 0=unused, 1=label, 2=var, 3=fn"),
+    ("Lnl / ⎕NL", "name list for class code(s) 1/2/3 -> char matrix"),
+    ("Lex / ⎕EX", "expunge (erase) named vars/fns -> 1 if erased else 0"),
+    ("Lexit / ⎕EXIT", "exit session with integer status code"),
+    ("Lchdir / ⎕CHDIR", "change working directory -> 0 on success"),
+]
+
+
 def format_font_map() -> str:
     half = (len(_FONT_MAP) + 1) // 2
     left = _FONT_MAP[:half]
@@ -127,6 +203,24 @@ def format_font_map() -> str:
         else:
             lines.append(lpart)
     return "\n".join(lines)
+
+
+def format_help(topic: str = "") -> str:
+    key = topic.strip().lower()
+    if not key:
+        return _format_aligned_pairs(
+            [(f")help {name}", desc) for name, desc in _HELP_TOPICS]
+        )
+    key = _HELP_ALIASES.get(key, key)
+    if key == "font":
+        return format_font_map()
+    if key == "command":
+        return _format_aligned_pairs(_COMMAND_HELP)
+    if key == "circle":
+        return _format_aligned_pairs(_CIRCLE_HELP)
+    if key == "quad":
+        return _format_aligned_pairs(_QUAD_HELP)
+    raise AplSyntaxError(f"unknown help topic '{topic.strip()}'; try )help")
 
 
 # ---------------------------------------------------------------------------
@@ -577,20 +671,23 @@ def run_py_console(session: Session) -> None:
     """Drop into an interactive Python console with live (apl, v, np) handles.
 
     Bare top-level reads fall through to live APL symbols (without shadowing Python
-    builtins). Writes stay in Python; use `v.y = ...` or `v.push("y")` to export to APL.
+    builtins). Writes stay in Python and persist across `)py` round-trips within the
+    same Session; use `v.y = ...` or `v.push("y")` to export to APL.
     Ctrl-D (or exit()/quit()) returns to the exact APL prompt, preserving `si`.
     Nested `apl.eval(...)` calls inside `)py` automatically isolate `si` errors.
     """
-    _return = _ReturnToApl()
-    py_globals: Dict[str, Any] = {
-        "__name__": "__console__",
-        "__doc__": None,
-        "apl": session,
-        "v": session.v,
-        "np": np,
-        "exit": _return,
-        "quit": _return,
-    }
+    if session._py_globals is None:
+        _return = _ReturnToApl()
+        session._py_globals = {
+            "__name__": "__console__",
+            "__doc__": None,
+            "apl": session,
+            "v": session.v,
+            "np": np,
+            "exit": _return,
+            "quit": _return,
+        }
+    py_globals = session._py_globals
     layered_locals = _ReadThroughLocals(session, py_globals)
     console = _AplPythonConsole(session, py_globals, layered_locals)
     is_tty = console._is_tty
@@ -749,8 +846,8 @@ def dispatch_syscmd(session: Session, cmd: str, arg: str) -> None:
         out.flush()
         return
 
-    if cmd == "font":
-        out.write(format_font_map() + "\n")
+    if cmd == "help":
+        out.write(format_help(arg) + "\n")
         out.flush()
         return
 
