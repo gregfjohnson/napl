@@ -136,7 +136,7 @@ _COMMAND_HELP: List[Tuple[str, str]] = [
     (")erase <names>", "erase one or more variables or functions"),
     (")save <file>", "save workspace to <file>.napl (JSON + .npz)"),
     (")load <file>", "clear workspace and load <file>.napl"),
-    (")copy <file>", "copy vars and fns from <file>.napl (e.g. )copy modern)"),
+    (")copy <file>", "copy vars and fns from <file>.napl"),
     (")read <file>", "read function definition(s) from text file"),
     (")digits [n]", "query or set print precision (Lpp)"),
     (")width [n]", "query or set line wrap width (Lpw)"),
