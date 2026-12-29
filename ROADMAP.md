@@ -1,13 +1,13 @@
 # `napl` Post-v1 Roadmap (Public Release & SCALE)
 
-With Milestones 1–4 from [DESIGN.md](DESIGN.md) complete (53 unit tests + 22/22 `aplette/qa` suites passing), this document captures the game plan for hardening `napl` into a robust, feature-rich, GPL-2.0 open-source release suitable for GitHub, PyPI, and conference talks/papers (e.g., SCALE).
+With Milestones 1–4 from [DESIGN.md](https://github.com/gregfjohnson/napl/blob/main/DESIGN.md) complete (53 unit tests + 22/22 `aplette/qa` suites passing), this document captures the game plan for hardening `napl` into a robust, feature-rich, GPL-2.0 open-source release suitable for GitHub, PyPI, and conference talks/papers (e.g., SCALE).
 
 ---
 
 ## 1. User-Facing Ergonomics (Smooth First 5 Minutes)
 
 - [ ] **Unicode APL input normalizer (alongside touchtype ASCII):**
-  Plug a second front-end normalizer into the lexer boundary ([`napl/lexer.py`](napl/lexer.py)) so both APL-touchtype ASCII (`+/ 2 3 R I 6`) and standard Unicode APL (`+/ 2 3 ⍴ ⍳6`) work seamlessly—even in the same session.
+  Plug a second front-end normalizer into the lexer boundary ([`napl/lexer.py`](https://github.com/gregfjohnson/napl/blob/main/napl/lexer.py)) so both APL-touchtype ASCII (`+/ 2 3 R I 6`) and standard Unicode APL (`+/ 2 3 ⍴ ⍳6`) work seamlessly—even in the same session.
 - [ ] **Interactive function listing & editing:**
   - `)list fn` — pretty-print numbered lines of a defined `TradFunc`.
   - `)edit fn` — write `Lcr` to a temp file, open `$EDITOR`, and re-define via `Lfx` on save.
@@ -16,7 +16,7 @@ With Milestones 1–4 from [DESIGN.md](DESIGN.md) complete (53 unit tests + 22/2
 - [ ] **One-shot Python escape:**
   Support `)py <expr/stmt>` (e.g., `)py plt.imshow(m); plt.show()`) for single-line Python execution without entering/exiting the sub-REPL.
 - [ ] **Debugger hooks (`)break`, `)step`):**
-  Build on top of the explicit `Frame` + `ExprMachine` trampoline in [`napl/evaluator.py`](napl/evaluator.py) so stepping and breakpoints integrate directly with `si` and `)py`.
+  Build on top of the explicit `Frame` + `ExprMachine` trampoline in [`napl/evaluator.py`](https://github.com/gregfjohnson/napl/blob/main/napl/evaluator.py) so stepping and breakpoints integrate directly with `si` and `)py`.
 
 ---
 
@@ -32,7 +32,7 @@ With Milestones 1–4 from [DESIGN.md](DESIGN.md) complete (53 unit tests + 22/2
 
 ### Priority Modern Additions
 - [ ] **Dfns (`{...}`) and Diamond (`⋄`):**
-  Inline lexical functions (`⍺`, `⍵`, `∇` self-recursion, guards `cond : expr`) stored as distinct lexical callables outside the dynamic `TradFunc` shadow stack per [DESIGN.md](DESIGN.md), plus `⋄` multi-statement separator.
+  Inline lexical functions (`⍺`, `⍵`, `∇` self-recursion, guards `cond : expr`) stored as distinct lexical callables outside the dynamic `TradFunc` shadow stack per [DESIGN.md](https://github.com/gregfjohnson/napl/blob/main/DESIGN.md), plus `⋄` multi-statement separator.
 - [ ] **Tacit programming (trains):**
   Forks `(f g h) ⍵ ≡ (f ⍵) g (h ⍵)` and atops `(f g) ⍵ ≡ f (g ⍵)`, e.g. `mean ← +/ ÷ ≢`.
 - [ ] **Modern combinators & operators:**

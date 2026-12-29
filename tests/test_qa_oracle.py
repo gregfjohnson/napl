@@ -28,7 +28,10 @@ import pytest
 from napl import Session
 
 DEFAULT_QA_DIR = Path(
-    os.environ.get("NAPL_APLETTE_QA", "/home/greg/git.d/aplette/qa")
+    os.environ.get(
+        "NAPL_APLETTE_QA",
+        str(Path(__file__).resolve().parent.parent.parent / "aplette" / "qa"),
+    )
 )
 
 # Milestone 2 + Milestone 3 QA suites (Milestone 4 adds quad_vars.sh).

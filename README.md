@@ -1,5 +1,7 @@
 # napl
 
+[![CI](https://github.com/gregfjohnson/napl/actions/workflows/ci.yml/badge.svg)](https://github.com/gregfjohnson/napl/actions/workflows/ci.yml)
+
 **Interactive flat-array APL on top of Python and NumPy.**
 
 `napl` gives you the conciseness of APL for interactive matrix and array manipulation alongside the entire Python scientific ecosystem (`numpy`, `scipy`, `matplotlib`, `pandas`) in a single live session. Hop seamlessly between APL and Python via `)py`—or embed zero-global APL `Session` instances directly inside Python scripts.
@@ -21,12 +23,13 @@
 Requires Python 3.10+ and NumPy 1.21+.
 
 ```bash
-pip install .
+pip install napl
 ```
 
-For local development with `pytest`:
+From source (or local development with `pytest`):
 
 ```bash
+pip install .
 pip install -e ".[dev]"
 ```
 
@@ -56,9 +59,8 @@ Inside the REPL, type `)help` for help topics (`)help font`, `)help command`, `)
       fac 6
 720
       )py
-Python console attached to APL session (`apl`, `v`, `np`).
-APL names are readable directly; assign `v.x = ...` or call `v.push("x")` to write back.
-Type exit() or Ctrl-D to return to APL.
+napl Python console — bare reads see APL symbols; write back via v.name = ... or v.push('name')
+Locals: apl (Session), v (SymbolProxy), np (NumPy). Ctrl-D or exit() to return to APL.
 >>> eig = np.linalg.eigvals(m)
 >>> v.push("eig")
 >>> exit()
@@ -113,16 +115,16 @@ Run `)help font` in the REPL for the complete table, or `)copy modern` to load r
 pytest -v
 ```
 
-The test suite includes 80 unit tests covering the core VM, complex auto-promotion, modern primitives, dfns/closures, operators, and tacit trains, plus an oracle harness (`tests/test_qa_oracle.py`) that validates all 22 classic `aplette/qa` suites when `../aplette/qa` is present.
+The test suite includes 92 unit tests covering the core VM, complex auto-promotion, modern primitives, dfns/closures, operators, and tacit trains, plus an oracle harness (`tests/test_qa_oracle.py`) that validates all 22 classic `aplette/qa` suites when `../aplette/qa` is present.
 
 ## Documentation
 
-- [NUMPY_TO_APL.md](NUMPY_TO_APL.md) — objective guide mapping common NumPy operations to `napl` (with `Lio = 0`).
-- [DESIGN.md](DESIGN.md) — architecture, loop invariants, Frame/ExprMachine trampoline, and ownership model.
-- [ROADMAP.md](ROADMAP.md) — post-v1 roadmap and ergonomics notes.
+- [NUMPY_TO_APL.md](https://github.com/gregfjohnson/napl/blob/main/NUMPY_TO_APL.md) — objective guide mapping common NumPy operations to `napl` (with `Lio = 0`).
+- [DESIGN.md](https://github.com/gregfjohnson/napl/blob/main/DESIGN.md) — architecture, loop invariants, Frame/ExprMachine trampoline, and ownership model.
+- [ROADMAP.md](https://github.com/gregfjohnson/napl/blob/main/ROADMAP.md) — post-v1 roadmap and ergonomics notes.
 
 ## License & Lineage
 
-`napl` is free software licensed under the **GNU General Public License v2.0** (see [LICENSE](LICENSE)).
+`napl` is free software licensed under the **GNU General Public License v2.0** (see [LICENSE](https://github.com/gregfjohnson/napl/blob/main/LICENSE)).
 
 `napl` is a clean-room Python + NumPy reimplementation inspired by and validated against `aplette` / openAPL (also GPL-2.0).

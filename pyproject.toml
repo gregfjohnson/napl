@@ -24,6 +24,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Mathematics",
     "Topic :: Software Development :: Interpreters",
 ]
@@ -42,8 +43,12 @@ napl = "napl.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/gregfjohnson/napl"
+Documentation = "https://github.com/gregfjohnson/napl#readme"
 Repository = "https://github.com/gregfjohnson/napl"
 Issues = "https://github.com/gregfjohnson/napl/issues"
+
+[tool.flit.sdist]
+include = ["tests/", "NUMPY_TO_APL.md", "DESIGN.md", "ROADMAP.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

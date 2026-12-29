@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple
 
 import numpy as np
 
+from . import __version__
 from .env import (
     AplCallable,
     DEFAULT_IO,
@@ -339,7 +340,7 @@ class Session:
                 pass
             if show_banner:
                 self.env.stdout.write(
-                    'napl 0.1.0; '
+                    f'napl {__version__}; '
                     'type ")help" for help, ")py" for Python\n'
                 )
                 self.env.stdout.flush()

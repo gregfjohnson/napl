@@ -9,6 +9,7 @@ import argparse
 import sys
 from typing import List, Optional
 
+from . import __version__
 from .errors import AplError
 from .session import Session
 from .userfunc import SessionExit
@@ -18,6 +19,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="napl",
         description="Python + NumPy APL interpreter (aplette-compatible touchtype ASCII)",
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     parser.add_argument(
         "-e",

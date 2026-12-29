@@ -1,6 +1,6 @@
 # `napl` Design Document
 
-`napl` is a Python + NumPy reimplementation of [`aplette`](file:///home/greg/git.d/aplette) (the slimmed-down openAPL interpreter in C, ~16.2k hand-written LOC excluding generated `y.tab.c`), designed to serve both as:
+`napl` is a Python + NumPy reimplementation of `aplette` (the slimmed-down openAPL interpreter in C, ~16.2k hand-written LOC excluding generated `y.tab.c`), designed to serve both as:
 
 1. An **embeddable Python/NumPy array-expression engine** (`Session(io=0)`) with seamless two-way interop (`apl(...)`, `apl.repl()`, `)py`).
 2. An **`aplette`-compatible APL CLI/REPL** (`Session(io=1)`), validated against `aplette/qa/`.
@@ -180,7 +180,7 @@ c = apl.get("c")  # fresh writable ndarray
 
 ## 8. Testing Strategy (`tests/`)
 
-Reuse all 23 test suites in `/home/greg/git.d/aplette/qa/` without rewriting them via a three-tier Python oracle harness:
+Reuse all 23 test suites in `../aplette/qa/` without rewriting them via a three-tier Python oracle harness:
 1. **Tier 1 — Semantic/numeric comparison (default):** Strip trailing whitespace / undo `Qpw` wraps, parse APL numbers (`` ` `` → `-`, `` e` `` → `e-`), compare arrays element-wise with `np.isclose` (tight tolerance, treating `` `0 `` and `0` as equal), compare non-numeric text lines after trimming.
 2. **Tier 2 — Normalized error comparison:** Match error class (`Syntax Error`, `Domain Error`, `Rank Error`, `Length Error`, `Value Error`, `Index Error`, ...) without coupling to exact caret position or wording.
 3. **Tier 3 — Optional strict line diff:** Available for `format.inp` / `printing.inp` where exact alignment matters.
@@ -209,14 +209,14 @@ Additional focused `pytest` unit tests cover invariants `qa/` doesn't test direc
    `Qio`, `Qct`, `Qpp`, `Qpw`, `Qav`, `Qts`, `Qargv`, `Qlx`, `)vars`, `)fns`, `)clear`, `)erase`, `)digits`, `)width`, `)font`, `)save`/`)load` (JSON + `.npz`), `)py` console, `apl.register` / `apl.call` / `apl.repl`.
    Validate against `qa/quad_vars.sh` and Python interop tests.
 5. **Milestone 5 (Future / Optional):**
-   Unicode APL input normalizer, POSIX quad functions (`Qfork`, `Qpipe`, `Qexec`, ...), lexical dfns (`{...}`), `)break` / `)step` debugger. See [`ROADMAP.md`](ROADMAP.md) for the full post-v1 public-release and SCALE talk game plan.
+   Unicode APL input normalizer, POSIX quad functions (`Qfork`, `Qpipe`, `Qexec`, ...), lexical dfns (`{...}`), `)break` / `)step` debugger. See [`ROADMAP.md`](https://github.com/gregfjohnson/napl/blob/main/ROADMAP.md) for the full post-v1 public-release and SCALE talk game plan.
 
 ---
 
 ## 10. Reference Pointers in `aplette`
 
-- Grammar & operator tables: [`source/parser/apl.y`](file:///home/greg/git.d/aplette/source/parser/apl.y), [`table_oper.c`](file:///home/greg/git.d/aplette/source/parser/table_oper.c), [`table_quad.c`](file:///home/greg/git.d/aplette/source/parser/table_quad.c), [`table_comm.c`](file:///home/greg/git.d/aplette/source/parser/table_comm.c), [`font_map.c`](file:///home/greg/git.d/aplette/source/parser/font_map.c)
-- Lexer & runtime compile: [`source/parser/yylex.c`](file:///home/greg/git.d/aplette/source/parser/yylex.c), [`getnam.c`](file:///home/greg/git.d/aplette/source/parser/getnam.c), [`compile_new.c`](file:///home/greg/git.d/aplette/source/parser/compile_new.c)
-- Execution & scoping: [`source/execute/ex_dscal.c`](file:///home/greg/git.d/aplette/source/execute/ex_dscal.c), [`source/userfunc/ex_fun.c`](file:///home/greg/git.d/aplette/source/userfunc/ex_fun.c), [`funcomp.c`](file:///home/greg/git.d/aplette/source/userfunc/funcomp.c), [`ex_br.c`](file:///home/greg/git.d/aplette/source/userfunc/ex_br.c)
-- Fuzz & defaults: [`source/utility/fuzz.c`](file:///home/greg/git.d/aplette/source/utility/fuzz.c), [`source/include/apl.h`](file:///home/greg/git.d/aplette/source/include/apl.h)
-- Test oracle: [`qa/Makefile`](file:///home/greg/git.d/aplette/qa/Makefile)
+- Grammar & operator tables: `aplette/source/parser/apl.y`, `table_oper.c`, `table_quad.c`, `table_comm.c`, `font_map.c`
+- Lexer & runtime compile: `aplette/source/parser/yylex.c`, `getnam.c`, `compile_new.c`
+- Execution & scoping: `aplette/source/execute/ex_dscal.c`, `aplette/source/userfunc/ex_fun.c`, `funcomp.c`, `ex_br.c`
+- Fuzz & defaults: `aplette/source/utility/fuzz.c`, `aplette/source/include/apl.h`
+- Test oracle: `aplette/qa/Makefile`

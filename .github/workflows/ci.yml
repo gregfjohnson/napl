@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }}, py${{ matrix.python-version }}${{ matrix.numpy-spec && format(', {0}', matrix.numpy-spec) || '' }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+            numpy-spec: "numpy<2"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies and package
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          if [ -n "${{ matrix.numpy-spec }}" ]; then
+            python -m pip install "${{ matrix.numpy-spec }}"
+          fi
+          python -m pip install -e ".[dev]"
+
+      - name: Run unit tests
+        run: pytest -v
+
+  package:
+    name: Build & verify wheel/sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build wheel and sdist
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build
+          python -m twine check dist/*
+
+      - name: Smoke-test installed wheel
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/python -m pip install dist/napl-*.whl
+          /tmp/smoke/bin/napl --version
+          /tmp/smoke/bin/napl -e "2 3 R I 6"
+          /tmp/smoke/bin/napl -e ")copy modern" -e "tally 2 3 R I 6"
