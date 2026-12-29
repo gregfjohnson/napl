@@ -23,8 +23,10 @@
 Requires Python 3.10+ and NumPy 1.21+.
 
 ```bash
-pip install napl
+pip install numpy-apl
 ```
+
+This installs the `napl` CLI command and the `napl` Python package (`from napl import Session`).
 
 From source (or local development with `pytest`):
 
