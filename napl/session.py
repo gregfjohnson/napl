@@ -60,6 +60,7 @@ class Session:
         stdout: Optional[TextIO] = None,
         stderr: Optional[TextIO] = None,
         syntax: str = "modern",
+        plain: bool = False,
     ) -> None:
         if syntax not in ("classic", "modern"):
             raise ValueError(
@@ -75,6 +76,7 @@ class Session:
             stdout=stdout,
             stderr=stderr,
             arrow_assign=(syntax == "modern"),
+            plain_output=plain,
         )
         register_builtin_quad_funcs(self.env)
         self._defining_lines: Optional[List[str]] = None
@@ -298,7 +300,13 @@ class Session:
         res = eval_tokens(tokens, self.env)
         if print_result and res.should_print and isinstance(res.value, AplValue):
             self.env.stdout.write(
-                format_value(res.value, pp=self.env.pp, pw=self.env.pw) + "\n"
+                format_value(
+                    res.value,
+                    pp=self.env.pp,
+                    pw=self.env.pw,
+                    plain=self.env.plain_output,
+                )
+                + "\n"
             )
             self.env.stdout.flush()
         return res.value if isinstance(res.value, AplValue) else None
@@ -309,11 +317,13 @@ class Session:
         *,
         print_results: bool = True,
         stop_on_error: bool = False,
+        errors_to_stderr: bool = False,
     ) -> int:
         """Execute lines from a non-interactive text stream (files/pipes/QA).
 
         Returns exit status code (0 normally, or `exc.code` on Lexit / )off).
         """
+        err_stream = self.env.stderr if errors_to_stderr else self.env.stdout
         for line in stream:
             if self._defining_lines is None and line.strip().startswith("#!"):
                 continue
@@ -322,8 +332,8 @@ class Session:
             except SessionExit as exc:
                 return exc.code
             except AplError as exc:
-                self.env.stdout.write(exc.format_message() + "\n")
-                self.env.stdout.flush()
+                err_stream.write(exc.format_message() + "\n")
+                err_stream.flush()
                 if stop_on_error:
                     raise
         if self._defining_lines is not None:

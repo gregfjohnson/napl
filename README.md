@@ -70,6 +70,16 @@ Returning to APL.
 4 2 1
 ```
 
+### Shell Pipelines & Scripts
+
+```bash
+seq -5 5 | napl --in nums -e "+/ stdin"                 # slurp numbers -> 0
+printf '1 2 3\n4 5 6\n' | napl --in nums -e "+-@/ stdin" # 2D column sums -> 5 7 9
+printf 'foo\nhello\n' | napl --in text -e "R stdin"      # 2D char matrix -> 2 5
+printf 'abc\nxyz\n' | napl --lines -e "O@| line"         # per-line filter -> cba / zyx
+napl --plain -e "0 - I 5"                                # ASCII '-' & no wrapping -> -1 -2 -3 -4 -5
+```
+
 ### Embedding in Python
 
 Every `Session` is completely isolated (zero module-level mutable state):
@@ -116,7 +126,7 @@ Run `)help font` in the REPL for the complete table, or `)copy modern` to load r
 pytest -v
 ```
 
-The test suite includes 94 unit tests covering the core VM, complex auto-promotion, modern primitives, dfns/closures, operators, and tacit trains, plus an oracle harness (`tests/test_qa_oracle.py`) that validates all 22 classic `aplette/qa` suites when `../aplette/qa` is present.
+The test suite includes 100 unit tests covering the core VM, complex auto-promotion, modern primitives, dfns/closures, operators, tacit trains, and CLI pipelines, plus an oracle harness (`tests/test_qa_oracle.py`) that validates all 22 classic `aplette/qa` suites when `../aplette/qa` is present.
 
 ## Documentation
 

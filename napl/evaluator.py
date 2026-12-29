@@ -1256,7 +1256,9 @@ class ExprMachine:
             )
             if has_more:
                 if should_print and not task.is_execute:
-                    env.stdout.write(format_value(val, pp=env.pp, pw=env.pw) + "\n")
+                    env.stdout.write(
+                        format_value(val, pp=env.pp, pw=env.pw, plain=env.plain_output) + "\n"
+                    )
                     env.stdout.flush()
                 task.dia_idx += 1
                 return self._start_diamond_clause(task)
@@ -1272,7 +1274,9 @@ class ExprMachine:
             self.delivered = None
             if not isinstance(val, AplValue):
                 raise AplValueError("expression returned no value")
-            task.parts.append(format_value(val, pp=env.pp, pw=env.pw))
+            task.parts.append(
+                format_value(val, pp=env.pp, pw=env.pw, plain=env.plain_output)
+            )
             task.last_val = val
             task.seg_idx += 1
             if task.seg_idx < len(task.segments):
@@ -1545,7 +1549,9 @@ class ExprMachine:
                 if target.kind == TokenKind.QUAD:
                     if not isinstance(task.val, AplValue):
                         raise AplDomainError("cannot print function to quad")
-                    env.stdout.write(format_value(task.val, pp=env.pp, pw=env.pw) + "\n")
+                    env.stdout.write(
+                        format_value(task.val, pp=env.pp, pw=env.pw, plain=env.plain_output) + "\n"
+                    )
                     env.stdout.flush()
                     task.i -= 2
                     task.last_was_assign = True
@@ -2247,7 +2253,7 @@ def _run_trampoline(
             if isinstance(sig, _StmtDone):
                 if sig.should_print and sig.value is not None:
                     env.stdout.write(
-                        format_value(sig.value, pp=env.pp, pw=env.pw) + "\n"
+                        format_value(sig.value, pp=env.pp, pw=env.pw, plain=env.plain_output) + "\n"
                     )
                     env.stdout.flush()
                 frame.expr_state = None

@@ -250,35 +250,43 @@ def _wrap_tokens(tokens: List[str], pw: int) -> str:
     return "\n".join(lines)
 
 
-def _format_char_array(arr: np.ndarray, pw: int) -> str:
+def _format_char_array(arr: np.ndarray, pw: int, *, plain: bool = False) -> str:
     if arr.size == 0:
         return ""
     if arr.ndim == 0:
         return str(arr.item())
     if arr.ndim == 1:
         text = "".join(arr.tolist())
-        if len(text) <= pw or "\n" in text:
+        if plain or len(text) <= pw or "\n" in text:
             return text
         return "\n".join(text[i : i + pw] for i in range(0, len(text), pw))
     if arr.ndim == 2:
         return "\n".join("".join(row.tolist()) for row in arr)
     sep = "\n" * (arr.ndim - 1)
-    return sep.join(_format_char_array(sub, pw) for sub in arr)
+    return sep.join(_format_char_array(sub, pw, plain=plain) for sub in arr)
 
 
-def format_value(val: AplValue, *, pp: int = 9, pw: int = 72) -> str:
-    """Format an AplValue into its display string (without trailing newline)."""
+def format_value(
+    val: AplValue, *, pp: int = 9, pw: int = 72, plain: bool = False
+) -> str:
+    """Format an AplValue into its display string (without trailing newline).
+
+    When `plain=True`, numeric outputs use ASCII '-' instead of high-minus '`'
+    and 1D vectors/strings are not line-wrapped at `pw`.
+    """
     if val.is_char:
-        return _format_char_array(val.arr, pw)
+        return _format_char_array(val.arr, pw, plain=plain)
     arr = val.arr
     if arr.size == 0:
         return ""
     if arr.ndim == 0:
-        return format_number(arr.item(), pp)
-    if arr.ndim == 1:
+        out = format_number(arr.item(), pp)
+    elif arr.ndim == 1:
         toks = [format_number(x, pp) for x in arr.tolist()]
-        return _wrap_tokens(toks, pw)
-    return "\n".join(_format_num_rows(arr, pp))
+        out = " ".join(toks) if plain else _wrap_tokens(toks, pw)
+    else:
+        out = "\n".join(_format_num_rows(arr, pp))
+    return out.replace("`", "-") if plain else out
 
 
 # ---------------------------------------------------------------------------
