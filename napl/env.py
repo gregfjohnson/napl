@@ -249,10 +249,12 @@ class Env:
         stdin: Optional[TextIO] = None,
         stdout: Optional[TextIO] = None,
         stderr: Optional[TextIO] = None,
+        arrow_assign: bool = True,
     ) -> None:
         self.symtab = SymbolTable()
         self.frames: List[Frame] = []
         self.quad_funcs: Dict[str, Tuple[int, Callable[..., Any]]] = {}
+        self.arrow_assign: bool = bool(arrow_assign)
 
         self._io: int = DEFAULT_IO
         self._ct: float = DEFAULT_CT

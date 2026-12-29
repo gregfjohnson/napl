@@ -59,7 +59,12 @@ class Session:
         stdin: Optional[TextIO] = None,
         stdout: Optional[TextIO] = None,
         stderr: Optional[TextIO] = None,
+        syntax: str = "modern",
     ) -> None:
+        if syntax not in ("classic", "modern"):
+            raise ValueError(
+                f"invalid syntax {syntax!r}; expected 'classic' or 'modern'"
+            )
         self.env = Env(
             io=io,
             ct=ct,
@@ -69,6 +74,7 @@ class Session:
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,
+            arrow_assign=(syntax == "modern"),
         )
         register_builtin_quad_funcs(self.env)
         self._defining_lines: Optional[List[str]] = None
@@ -273,7 +279,7 @@ class Session:
             self._defining_lines.append(raw)
             return None
 
-        tokens = tokenize(raw)
+        tokens = tokenize(raw, arrow_assign=self.env.arrow_assign)
         if not tokens:
             return None
 

@@ -40,7 +40,7 @@ class TestQuadVarsAndFuncs:
     def test_quote_quad_prompt_and_limits(self) -> None:
         stdin = io.StringIO("hello world\nsecond line\n")
         out = io.StringIO()
-        s = Session(io=1, stdin=stdin, stdout=out)
+        s = Session(io=1, syntax="classic", stdin=stdin, stdout=out)
 
         # Valid prompt (<= 40 chars), then read clears prompt
         s.execute_line("'@L { 'prompt: '")
@@ -63,7 +63,7 @@ class TestQuadVarsAndFuncs:
             s.execute_line("'@L { 2 2 R 'abcd'")
 
     def test_lnc_lnl_lex_lexit_and_largv(self) -> None:
-        s = Session(io=1, argv=["prog.apl", "foo", "barbaz"])
+        s = Session(io=1, syntax="classic", argv=["prog.apl", "foo", "barbaz"])
         s.let(alpha=1, beta=2)
         _define(
             s,
@@ -112,7 +112,7 @@ G
 class TestWorkspaceSaveLoad:
     def test_save_and_load_roundtrip_json_npz_no_pickle(self, tmp_path: Path) -> None:
         ws_base = tmp_path / "my_workspace"
-        s1 = Session(io=0, ct=1e-10, pp=12, pw=60)
+        s1 = Session(io=0, ct=1e-10, pp=12, pw=60, syntax="classic")
         s1.let(
             vec=np.array([1.5, -2.5, 3.0]),
             mat=np.arange(6, dtype=np.float64).reshape((2, 3)),
@@ -152,7 +152,7 @@ G
 
         # Load into a completely fresh Session with different initial state
         out2 = io.StringIO()
-        s2 = Session(io=1, stdout=out2)
+        s2 = Session(io=1, stdout=out2, syntax="classic")
         s2.let(stale=999)
         s2.execute_line(f")load {ws_base}")
 
@@ -184,7 +184,7 @@ G
 
 class TestPythonInteropAndPyConsole:
     def test_symbol_proxy_readonly_reads_and_validated_writes(self) -> None:
-        s = Session(io=0)
+        s = Session(io=0, syntax="classic")
         s.let(arr=np.array([10, 20, 30]))
         _define(
             s,
@@ -226,7 +226,7 @@ G
 
     def test_symmetric_nested_python_apl_roundtrip(self) -> None:
         """Python -> APL TradFunc -> PyFunc -> APL TradFunc without si corruption."""
-        s = Session(io=0)
+        s = Session(io=0, syntax="classic")
         _define(
             s,
             """
@@ -296,7 +296,7 @@ G
 
         out = io.StringIO()
         err = io.StringIO()
-        s = Session(io=1, stdin=io.StringIO(py_script), stdout=out, stderr=err)
+        s = Session(io=1, stdin=io.StringIO(py_script), stdout=out, stderr=err, syntax="classic")
         s.let(g=100.0)
 
         _define(
@@ -351,7 +351,7 @@ G
 
         out = io.StringIO()
         err = io.StringIO()
-        s = Session(io=0, stdin=io.StringIO(py_script), stdout=out, stderr=err)
+        s = Session(io=0, stdin=io.StringIO(py_script), stdout=out, stderr=err, syntax="classic")
         s.let(m=np.array([1, 2, 3]), sum=999.0)
         _define(
             s,
@@ -431,7 +431,7 @@ G
         assert err.getvalue().strip() == ""
 
         # Modify APL variable back in APL
-        s.execute_line("a { 3 4")
+        s.execute_line("a <- 3 4")
 
         # Second )py visit: math, scale, factor persist AND bare `a` sees updated APL value!
         s.env.stdin = io.StringIO(

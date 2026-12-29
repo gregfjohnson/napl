@@ -21,12 +21,12 @@ class TestCommuteOperator:
         assert float(s.eval("10 -~@: 3")) == pytest.approx(-7.0)
 
         # Named derived function & Python interop
-        s.eval("sq { X~@:")
+        s.eval("sq <- X~@:")
         assert float(s.eval("sq 7")) == pytest.approx(49.0)
         assert float(s.v.sq(9)) == pytest.approx(81.0)
 
         # Chained with inner & outer products (left-to-right operator assoc)
-        s.eval("m { 2 2 R 1 2 3 4")
+        s.eval("m <- 2 2 R 1 2 3 4")
         np.testing.assert_allclose(s.eval("+.X~@: m"), [[7.0, 10.0], [15.0, 22.0]])
         np.testing.assert_allclose(
             s.eval("J.X~@: 1 2 3"),
@@ -40,15 +40,15 @@ class TestCommuteOperator:
         # Unicode ⍨ and with dfn
         assert float(s.eval("×⍨ 6")) == pytest.approx(36.0)
         assert float(s.eval("2 ÷⍨ 10")) == pytest.approx(5.0)
-        assert float(s.eval("10 {@{ A - W }@} ~@: 3")) == pytest.approx(-7.0)
-        assert float(s.eval("10 ({@{ A - W }@} ~@:) 3")) == pytest.approx(-7.0)
+        assert float(s.eval("10 { A - W } ~@: 3")) == pytest.approx(-7.0)
+        assert float(s.eval("10 ({ A - W } ~@:) 3")) == pytest.approx(-7.0)
 
 
 class TestBindAndBesideOperators:
     def test_curry_bind_and_beside_touchtype_and_unicode(self) -> None:
         s = Session(io=1)
-        s.eval("dbl { 2 J X")
-        s.eval("half { % J 2")
+        s.eval("dbl <- 2 J X")
+        s.eval("half <- % J 2")
         assert float(s.eval("dbl 5")) == pytest.approx(10.0)
         assert float(s.eval("half 10")) == pytest.approx(5.0)
         assert float(s.v.dbl(6)) == pytest.approx(12.0)
@@ -56,7 +56,7 @@ class TestBindAndBesideOperators:
         # Inline bind (no parens needed for `a J f w` or `f J w x`)
         assert float(s.eval("2 J X 5")) == pytest.approx(10.0)
         assert float(s.eval("10 + 2 J X 5")) == pytest.approx(20.0)
-        s.eval("x { 10")
+        s.eval("x <- 10")
         assert float(s.eval("% J 2 x")) == pytest.approx(5.0)
         assert float(s.eval("(% J 2) 10")) == pytest.approx(5.0)
 
@@ -75,7 +75,7 @@ class TestBindAndBesideOperators:
             s.eval("1 2 J.X 3 4"), [[3.0, 4.0], [6.0, 8.0]]
         )
         np.testing.assert_allclose(
-            s.eval("1 2 J.{@{ A + 10 X W }@} 3 4"),
+            s.eval("1 2 J.{ A + 10 X W } 3 4"),
             [[31.0, 41.0], [32.0, 42.0]],
         )
 
@@ -100,21 +100,21 @@ class TestPowerOperator:
         assert float(s.eval("3 (+ *@: 4) 10")) == pytest.approx(22.0)
 
         # Fixed point: Newton-Raphson sqrt(2) (both unparenthesized and parenthesized)
-        assert float(s.eval("{@{ 0.5 X W + 2 % W }@} *@: = 1")) == pytest.approx(
+        assert float(s.eval("{ 0.5 X W + 2 % W } *@: = 1")) == pytest.approx(
             np.sqrt(2.0), rel=1e-12
         )
-        assert float(s.eval("({@{ 0.5 X W + 2 % W }@} *@: =) 1")) == pytest.approx(
+        assert float(s.eval("({ 0.5 X W + 2 % W } *@: =) 1")) == pytest.approx(
             np.sqrt(2.0), rel=1e-12
         )
 
         # Fixed point on vector using match `≡`
         np.testing.assert_allclose(
-            s.eval("{@{ 0 S W - 1 }@} *@: ≡ 3 1 2"), [0.0, 0.0, 0.0]
+            s.eval("{ 0 S W - 1 } *@: ≡ 3 1 2"), [0.0, 0.0, 0.0]
         )
 
-        # Unicode ⍣ (note `{` stays assign; dfn opens with `{@{`)
+        # Unicode ⍣ with standard `{ ... }` dfn
         assert float(s.eval("(2∘×⍣3) 5")) == pytest.approx(40.0)
-        assert float(s.eval("({@{ 0.5×⍵+2÷⍵ }@}⍣=) 1")) == pytest.approx(
+        assert float(s.eval("({ 0.5×⍵+2÷⍵ }⍣=) 1")) == pytest.approx(
             np.sqrt(2.0), rel=1e-12
         )
 
@@ -125,7 +125,7 @@ class TestPowerOperator:
 class TestRankOperator:
     def test_monadic_dyadic_negative_ragged_and_atop(self) -> None:
         s = Session(io=1)
-        s.eval("m { 2 3 R I 6")
+        s.eval("m <- 2 3 R I 6")
 
         # Monadic rank-1 (rows), with and without parens
         np.testing.assert_allclose(s.eval("(+/ J@: 1) m"), [6.0, 15.0])
@@ -176,21 +176,21 @@ class TestGeneralReduceScanAndNWise:
     def test_general_callable_reduce_and_scan(self) -> None:
         s = Session(io=1)
         # Right-to-left fold: 1 + 2*(2 + 2*3) = 17
-        assert float(s.eval("{@{ A + 2 X W }@} / 1 2 3")) == pytest.approx(17.0)
+        assert float(s.eval("{ A + 2 X W } / 1 2 3")) == pytest.approx(17.0)
         np.testing.assert_allclose(
-            s.eval("{@{ A + 2 X W }@} \\ 1 2 3"), [1.0, 5.0, 17.0]
+            s.eval("{ A + 2 X W } \\ 1 2 3"), [1.0, 5.0, 17.0]
         )
         # Matrix last-axis & first-axis general reduction
         np.testing.assert_allclose(
-            s.eval("{@{ A + 2 X W }@} / (2 3 R I 6)"), [17.0, 38.0]
+            s.eval("{ A + 2 X W } / (2 3 R I 6)"), [17.0, 38.0]
         )
         np.testing.assert_allclose(
-            s.eval("{@{ A + 2 X W }@} -@/ (2 3 R I 6)"), [9.0, 12.0, 15.0]
+            s.eval("{ A + 2 X W } -@/ (2 3 R I 6)"), [9.0, 12.0, 15.0]
         )
 
         # Tradfn reduction & scan
-        s.execute_line("G r { a mix b")
-        s.execute_line("r { a + 2 X b")
+        s.execute_line("G r <- a mix b")
+        s.execute_line("r <- a + 2 X b")
         s.execute_line("G")
         assert float(s.eval("mix/ 1 2 3")) == pytest.approx(17.0)
         np.testing.assert_allclose(s.eval("mix\\ 1 2 3"), [1.0, 5.0, 17.0])
@@ -221,7 +221,7 @@ class TestGeneralReduceScanAndNWise:
         )
 
         # Curried N-wise reduction
-        s.eval("pairsum { 2 J (+/)")
+        s.eval("pairsum <- 2 J (+/)")
         np.testing.assert_allclose(s.eval("pairsum 1 2 3 4"), [3.0, 5.0, 7.0])
 
         # Classic compress & expand remain completely intact
@@ -235,14 +235,14 @@ class TestTacitTrains:
         s = Session(io=1)
 
         # Classic mean fork: named & inline
-        s.eval("mean { +/ % ≢")
+        s.eval("mean <- +/ % ≢")
         assert float(s.eval("mean 10 20 30 40")) == pytest.approx(25.0)
         assert float(s.eval("(+/ % ≢) 1 2 3 4 5")) == pytest.approx(3.0)
         assert float(s.v.mean([2, 4, 6, 8])) == pytest.approx(5.0)
         assert float(s.call("mean", [10, 20, 30])) == pytest.approx(20.0)
 
         # Constant left-tine fork
-        s.eval("inc { 1 + ⊢")
+        s.eval("inc <- 1 + ⊢")
         assert float(s.eval("inc 5")) == pytest.approx(6.0)
         assert float(s.eval("((1 + 1) + ⊢) 5")) == pytest.approx(7.0)
 
@@ -253,7 +253,7 @@ class TestTacitTrains:
         # 2-train atop: `(f g) w` = `f g w`, `a (f g) w` = `f (a g w)`
         assert float(s.eval("(- +) 3")) == pytest.approx(-3.0)
         assert float(s.eval("2 (- +) 3")) == pytest.approx(-5.0)
-        s.eval("negsum { - +/")
+        s.eval("negsum <- - +/")
         assert float(s.eval("negsum 1 2 3")) == pytest.approx(-6.0)
 
         # 4-train `(- 1 + ⊢)` = `Atop(-, Fork(1, +, ⊢))`
@@ -263,7 +263,7 @@ class TestTacitTrains:
         assert float(s.eval("(1 + 2 + ⊢) 5")) == pytest.approx(8.0)
 
         # Chained function assignment & Lnc / Lnl visibility
-        s.eval("m1 { m2 { +/ % ≢")
+        s.eval("m1 <- m2 <- +/ % ≢")
         assert float(s.eval("m1 2 4")) == pytest.approx(3.0)
         assert float(s.eval("m2 2 4")) == pytest.approx(3.0)
         assert int(s.eval("Lnc 'mean'")) == 3
@@ -272,4 +272,4 @@ class TestTacitTrains:
         with pytest.raises(AplSyntaxError):
             s.eval("(1 +)")
         with pytest.raises(AplSyntaxError):
-            s.eval("f { 2 +/")
+            s.eval("f <- 2 +/")

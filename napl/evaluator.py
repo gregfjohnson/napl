@@ -1931,7 +1931,7 @@ class ExprMachine:
             if rhs.rank > 1:
                 raise AplRankError("execute argument must be a character scalar or vector")
             src = "".join(rhs.arr.ravel().tolist())
-            sub_tokens = tokenize(src)
+            sub_tokens = tokenize(src, arrow_assign=env.arrow_assign)
             task.i = op_idx
             task.stage = "AFTER_EXECUTE"
             self.stack.append(_StatementTask(tokens=sub_tokens, is_execute=True))
@@ -2056,7 +2056,7 @@ class ExprMachine:
                 line = env.stdin.readline()
                 if line == "":
                     raise AplValueError("EOF on quad input")
-                q_tokens = tokenize(line)
+                q_tokens = tokenize(line, arrow_assign=env.arrow_assign)
                 if not q_tokens:
                     raise AplSyntaxError("empty quad input")
                 task.lpar_idx = task.hi - 1
@@ -2216,7 +2216,7 @@ def _run_trampoline(
                     continue
 
                 raw_line = frame.func.body_lines[frame.funlc - 1]
-                toks = tokenize(raw_line)
+                toks = tokenize(raw_line, arrow_assign=env.arrow_assign)
                 if not toks or (len(toks) == 1 and toks[0].kind == TokenKind.DEL):
                     frame.funlc += 1
                     continue

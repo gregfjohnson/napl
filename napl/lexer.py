@@ -383,7 +383,9 @@ def _scan_number(line: str, start: int) -> Tuple[float | complex, int]:
     return re_val, i
 
 
-def _check_balanced_delimiters(tokens: List[Token]) -> None:
+def _check_balanced_delimiters(
+    tokens: List[Token], *, arrow_assign: bool = True
+) -> None:
     """Verify (), [], and dfn braces are properly nested and balanced."""
     stack: List[TokenKind] = []
     for tok in tokens:
@@ -402,14 +404,22 @@ def _check_balanced_delimiters(tokens: List[Token]) -> None:
                 raise AplSyntaxError(f"unmatched '}}' at column {tok.pos}")
             stack.pop()
     if stack:
-        opener = {TokenKind.LPAR: "(", TokenKind.LBKT: "[", TokenKind.LBRACE: "{@{"}[stack[-1]]
+        lbrace_str = "{" if arrow_assign else "{@{"
+        opener = {
+            TokenKind.LPAR: "(",
+            TokenKind.LBKT: "[",
+            TokenKind.LBRACE: lbrace_str,
+        }[stack[-1]]
         raise AplSyntaxError(f"unclosed '{opener}'")
 
 
-def tokenize(line: str) -> List[Token]:
-    """Lex a single APL-touchtype line into canonical tokens.
+def tokenize(line: str, *, arrow_assign: bool = True) -> List[Token]:
+    """Lex a single APL line into canonical tokens.
 
     Pure and context-free: performs zero symbol-table lookups.
+    When `arrow_assign=True` (default, modern syntax), `<-` lexes as ASSIGN (`←`)
+    and `{` lexes as LBRACE (dfn open). When `arrow_assign=False` (classic aplette
+    touchtype), `{` lexes as ASSIGN (`←`) and `{@{` lexes as LBRACE.
     """
     # Strip trailing CR/LF
     line = line.rstrip("\r\n")
@@ -463,9 +473,13 @@ def tokenize(line: str) -> List[Token]:
         if ch == "⍝":
             break
 
-        # 1c. Two-char arrow `->` for branch (`→`)
+        # 1c. Two-char arrow `->` for branch (`→`), and `<-` for assign (`←`) in modern mode
         if ch == "-" and i + 1 < n and line[i + 1] == ">":
             raw_tokens.append(Token(TokenKind.BRANCH, "→", i))
+            i += 2
+            continue
+        if arrow_assign and ch == "<" and i + 1 < n and line[i + 1] == "-":
+            raw_tokens.append(Token(TokenKind.ASSIGN, "←", i))
             i += 2
             continue
 
@@ -539,6 +553,10 @@ def tokenize(line: str) -> List[Token]:
             continue
 
         # 6. Single-character APL symbol
+        if arrow_assign and ch == "{":
+            raw_tokens.append(Token(TokenKind.LBRACE, "{", i))
+            i += 1
+            continue
         single = SINGLE_CHAR_TABLE.get(ch)
         if single is not None:
             kind, sym = single
@@ -548,5 +566,5 @@ def tokenize(line: str) -> List[Token]:
 
         raise AplSyntaxError(f"unexpected character {ch!r} at column {i}")
 
-    _check_balanced_delimiters(raw_tokens)
+    _check_balanced_delimiters(raw_tokens, arrow_assign=arrow_assign)
     return raw_tokens

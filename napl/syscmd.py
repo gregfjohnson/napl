@@ -186,10 +186,18 @@ _QUAD_HELP: List[Tuple[str, str]] = [
 ]
 
 
-def format_font_map() -> str:
-    half = (len(_FONT_MAP) + 1) // 2
-    left = _FONT_MAP[:half]
-    right = _FONT_MAP[half:]
+def format_font_map(*, arrow_assign: bool = True) -> str:
+    entries: List[Tuple[str, str]] = []
+    for k, d in _FONT_MAP:
+        if arrow_assign and k == "{":
+            entries.append(("<-", d))
+        elif arrow_assign and k == "{@{ ... }@}":
+            entries.append(("{ ... }", d))
+        else:
+            entries.append((k, d))
+    half = (len(entries) + 1) // 2
+    left = entries[:half]
+    right = entries[half:]
     lw0 = max(len(k) for k, _ in left)
     lw1 = max(len(d) for _, d in left)
     rw0 = max(len(k) for k, _ in right) if right else 0
@@ -205,7 +213,7 @@ def format_font_map() -> str:
     return "\n".join(lines)
 
 
-def format_help(topic: str = "") -> str:
+def format_help(topic: str = "", *, arrow_assign: bool = True) -> str:
     key = topic.strip().lower()
     if not key:
         return _format_aligned_pairs(
@@ -213,7 +221,7 @@ def format_help(topic: str = "") -> str:
         )
     key = _HELP_ALIASES.get(key, key)
     if key == "font":
-        return format_font_map()
+        return format_font_map(arrow_assign=arrow_assign)
     if key == "command":
         return _format_aligned_pairs(_COMMAND_HELP)
     if key == "circle":
@@ -881,7 +889,7 @@ def dispatch_syscmd(session: Session, cmd: str, arg: str) -> None:
         return
 
     if cmd == "help":
-        out.write(format_help(arg) + "\n")
+        out.write(format_help(arg, arrow_assign=env.arrow_assign) + "\n")
         out.flush()
         return
 

@@ -14,7 +14,7 @@ from napl import Session
 apl = Session(io=0)
 ```
 
-*(By default, the `napl` CLI starts in classic 1-origin mode `Lio = 1`; you can switch mid-session with `Lio { 0` or `⎕IO ← 0`.)*
+*(By default, the `napl` CLI starts in 1-origin mode `Lio = 1`; you can switch mid-session with `Lio <- 0` or `⎕IO ← 0`.)*
 
 Examples show **touchtype ASCII** first and **Unicode APL** in parentheses when they differ. Both work interchangeably in `napl`.
 
@@ -34,13 +34,13 @@ Before looking at individual operations, five rules differ fundamentally from Py
    - `1 - 2 3` subtracts `[2, 3]` from `1`, yielding `[-1, -2]`.
 
 3. **Value semantics (no views or aliasing).**
-   NumPy slices (`b = a[0]`) share memory with `a`. In `napl`, arrays are immutable values (copy-on-write on indexed assignment): after `b { a` and `b[0] { 99`, `a` is unchanged.
+   NumPy slices (`b = a[0]`) share memory with `a`. In `napl`, arrays are immutable values (copy-on-write on indexed assignment): after `b <- a` and `b[0] <- 99`, `a` is unchanged.
 
 4. **Flat, homogeneous arrays with limited dtypes.**
    Every `napl` array is `float64` (auto-promoting to `complex128` when needed) or single-character `U1`. There are no `int8`/`float32`/`bool`/structured dtypes and no ragged/nested arrays. Booleans are `0.0` and `1.0`.
 
 5. **Comparison tolerance (`Lct` / `⎕CT`).**
-   Floating-point equality (`=`, `≠`, `<`, `≤`, `>`, `≥`, `D`, `S`, `I`) uses a relative tolerance (`Lct`, default `1e-13`) rather than exact IEEE-754 bit equality. Set `Lct { 0` for exact comparisons.
+   Floating-point equality (`=`, `≠`, `<`, `≤`, `>`, `≥`, `D`, `S`, `I`) uses a relative tolerance (`Lct`, default `1e-13`) rather than exact IEEE-754 bit equality. Set `Lct <- 0` for exact comparisons.
 
 ---
 
@@ -60,7 +60,7 @@ Before looking at individual operations, five rules differ fundamentally from Py
 
 ## 3. Indexing, Slicing, and Masking
 
-Assume `m` has shape `(2, 3)` (`m { 2 3 R I 6`) and `v` is `` `2 `1 0 3 5 ``.
+Assume `m` has shape `(2, 3)` (`m <- 2 3 R I 6`) and `v` is `` `2 `1 0 3 5 ``.
 
 | Task | NumPy | `napl` (`Lio = 0`) | Notes |
 | :--- | :--- | :--- | :--- |
@@ -162,8 +162,8 @@ inside python functions, and in case of name collisions.  (Because of these cave
 if you omit the `v.` suffix.)
 
 ```text
-      a { 2 3 4 R 1 2
-      b { a ,[1] 3
+      a <- 2 3 4 R 1 2
+      b <- a ,[1] 3
       )py
 >>> b.shape
 (2, 4, 4)

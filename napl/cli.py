@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from typing import List, Optional
 
@@ -42,6 +43,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Initial index origin Lio (default: 1 for aplette compatibility)",
     )
     parser.add_argument(
+        "--syntax",
+        choices=("modern", "classic"),
+        default=None,
+        help=(
+            "Assignment/dfn lexeme pair: 'modern' (<- assign, { ... } dfn) or "
+            "'classic' ({ assign, {@{ ... }@} dfn). Overrides NAPL_SYNTAX env var "
+            "(default: modern)."
+        ),
+    )
+    parser.add_argument(
         "--no-banner",
         action="store_true",
         help="Suppress the interactive startup banner",
@@ -63,8 +74,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     ns = parser.parse_args(argv)
 
+    if ns.syntax is not None:
+        syntax = ns.syntax
+    else:
+        env_syntax = os.environ.get("NAPL_SYNTAX", "").strip().lower()
+        if not env_syntax:
+            syntax = "modern"
+        elif env_syntax in ("classic", "modern"):
+            syntax = env_syntax
+        else:
+            sys.stderr.write(
+                f"napl: invalid NAPL_SYNTAX={env_syntax!r} (expected 'modern' or 'classic')\n"
+            )
+            return 2
+
     script_argv = ([ns.script] + list(ns.script_args)) if ns.script else []
-    session = Session(io=ns.io, argv=script_argv)
+    session = Session(io=ns.io, argv=script_argv, syntax=syntax)
 
     if ns.eval:
         for expr in ns.eval:

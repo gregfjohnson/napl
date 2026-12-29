@@ -109,7 +109,7 @@ class TestComplexAutoPromotion:
         s = Session(io=0)
 
         # Complex matrix multiply and domino inverse
-        s("m { 2 2 R 1J1 0 0 0J2")
+        s("m <- 2 2 R 1J1 0 0 0J2")
         inv = s("L@% m")
         prod = s("m +.X L@% m")
         np.testing.assert_allclose(prod, np.eye(2), atol=1e-12)
@@ -159,7 +159,7 @@ class TestComplexAutoPromotion:
         np.testing.assert_allclose(s(f"B@J '{fmt_vec}'"), [1.25 - 2.5j, 3.75j, 4.0])
 
         # Matrix with per-column (w, d) pairs and mixed real/complex entries (e.g. fmat)
-        s("fmat { * 0J1 X (I 4) J.X I 4")
+        s("fmat <- * 0J1 X (I 4) J.X I 4")
         grid = s("14 2 J@N fmat")
         assert grid.shape == (4, 56)
         rows = ["".join(r.tolist()) for r in grid]

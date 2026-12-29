@@ -31,7 +31,9 @@ from .lexer import MAX_IDENT_LEN, Token, TokenKind, tokenize
 from .values import AplValue, CHAR_DTYPE
 
 
-def parse_header(header_line: str) -> Tuple[str, int, Optional[str], Optional[str], Optional[str], List[str]]:
+def parse_header(
+    header_line: str, *, arrow_assign: bool = True
+) -> Tuple[str, int, Optional[str], Optional[str], Optional[str], List[str]]:
     """Parse a tradfn header line (with or without leading `G` / `∇`).
 
     Supported forms (matching aplette/source/parser/apl.y):
@@ -42,7 +44,7 @@ def parse_header(header_line: str) -> Tuple[str, int, Optional[str], Optional[st
     Returns:
         (fn_name, valence, result_var, left_arg, right_arg, locals_list)
     """
-    tokens = tokenize(header_line)
+    tokens = tokenize(header_line, arrow_assign=arrow_assign)
     if not tokens:
         raise AplSyntaxError("empty function header")
 
@@ -117,14 +119,18 @@ def strip_line_labels(tokens: List[Token]) -> Tuple[List[str], List[Token]]:
     return labels, tokens[idx:]
 
 
-def compile_tradfunc(source_lines: List[str]) -> TradFunc:
+def compile_tradfunc(
+    source_lines: List[str], *, arrow_assign: bool = True
+) -> TradFunc:
     """Compile header + body source lines into a TradFunc (scanning labels)."""
     if not source_lines:
         raise AplSyntaxError("empty function definition")
 
     cleaned = [ln.rstrip("\r\n") for ln in source_lines]
     header_raw = cleaned[0]
-    fn_name, valence, result_var, left_arg, right_arg, locals_list = parse_header(header_raw)
+    fn_name, valence, result_var, left_arg, right_arg, locals_list = parse_header(
+        header_raw, arrow_assign=arrow_assign
+    )
 
     # Strip optional trailing del-only closing line if included
     body_raw = list(cleaned[1:])
@@ -135,7 +141,7 @@ def compile_tradfunc(source_lines: List[str]) -> TradFunc:
     labels: Dict[str, int] = {}
     for line_no, raw_line in enumerate(body_raw, start=1):
         try:
-            toks = tokenize(raw_line)
+            toks = tokenize(raw_line, arrow_assign=arrow_assign)
         except AplError:
             # Defer syntax errors on unreached lines until runtime if needed,
             # though valid lines scan their labels cleanly.
@@ -178,7 +184,7 @@ def check_not_on_si(name: str, env: Env) -> None:
 
 def define_tradfunc(source_lines: List[str], env: Env) -> TradFunc:
     """Compile and install a TradFunc into `env.symtab` (respecting sichk)."""
-    tf = compile_tradfunc(source_lines)
+    tf = compile_tradfunc(source_lines, arrow_assign=env.arrow_assign)
     check_not_on_si(tf.name, env)
     env.symtab.set_func(tf.name, tf)
     return tf

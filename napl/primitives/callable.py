@@ -137,7 +137,7 @@ class PrimitiveFunc(AplCallable):
                         "execute argument must be a character scalar or vector"
                     )
                 src = "".join(rhs.arr.ravel().tolist())
-                res = eval_tokens(tokenize(src), env)
+                res = eval_tokens(tokenize(src, arrow_assign=env.arrow_assign), env)
                 return res.value
             return _apply_primitive_monadic(
                 self.op, rhs, env, axis_val=self.axis_val

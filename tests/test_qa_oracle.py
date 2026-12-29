@@ -239,7 +239,13 @@ def run_qa_script(
         out = io.StringIO()
         err = io.StringIO()
         inp_stream = io.StringIO(stdin_text) if stdin_text is not None else None
-        sess = Session(io=io_origin, stdin=inp_stream, stdout=out, stderr=err)
+        sess = Session(
+            io=io_origin,
+            stdin=inp_stream,
+            stdout=out,
+            stderr=err,
+            syntax="classic",
+        )
         normalized = _normalize_legacy_aplette_branches(inp_text)
         sess.run_stream(io.StringIO(normalized), print_results=True)
         return out.getvalue()
