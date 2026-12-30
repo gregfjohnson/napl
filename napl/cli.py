@@ -101,13 +101,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Initial index origin Lio (default: 1 for aplette compatibility)",
     )
     parser.add_argument(
-        "--syntax",
-        choices=("modern", "classic"),
+        "--assign",
+        choices=("one-char", "two-char"),
         default=None,
         help=(
-            "Assignment/dfn lexeme pair: 'modern' (<- assign, { ... } dfn) or "
-            "'classic' ({ assign, {@{ ... }@} dfn). Overrides NAPL_SYNTAX env var "
-            "(default: modern)."
+            "Assignment/dfn lexeme pair: 'two-char' ('<-' assign, { ... } dfn) or "
+            "'one-char' ('{' assign, {@{ ... }@} dfn). Overrides NAPL_ASSIGN env var "
+            "(default: two-char)."
         ),
     )
     parser.add_argument(
@@ -233,22 +233,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     ns = parser.parse_args(argv)
 
-    if ns.syntax is not None:
-        syntax = ns.syntax
+    if ns.assign is not None:
+        assign = ns.assign
     else:
-        env_syntax = os.environ.get("NAPL_SYNTAX", "").strip().lower()
-        if not env_syntax:
-            syntax = "modern"
-        elif env_syntax in ("classic", "modern"):
-            syntax = env_syntax
+        env_assign = os.environ.get("NAPL_ASSIGN", "").strip().lower()
+        if not env_assign:
+            assign = "two-char"
+        elif env_assign in ("one-char", "two-char"):
+            assign = env_assign
         else:
             sys.stderr.write(
-                f"napl: invalid NAPL_SYNTAX={env_syntax!r} (expected 'modern' or 'classic')\n"
+                f"napl: invalid NAPL_ASSIGN={env_assign!r} (expected 'one-char' or 'two-char')\n"
             )
             return 2
 
     script_argv = ([ns.script] + list(ns.script_args)) if ns.script else []
-    session = Session(io=ns.io, argv=script_argv, syntax=syntax, plain=ns.plain)
+    session = Session(io=ns.io, argv=script_argv, assign=assign, plain=ns.plain)
 
     try:
         return _run_cli(ns, session)

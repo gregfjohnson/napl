@@ -244,7 +244,7 @@ def run_qa_script(
             stdin=inp_stream,
             stdout=out,
             stderr=err,
-            syntax="classic",
+            assign="one-char",
         )
         normalized = _normalize_legacy_aplette_branches(inp_text)
         sess.run_stream(io.StringIO(normalized), print_results=True)

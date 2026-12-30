@@ -79,7 +79,7 @@ With Milestones 1–4 from [DESIGN.md](https://github.com/gregfjohnson/napl/blob
 ## 5. Open-Source Release & GPL-2.0 Packaging
 
 - [ ] **`LICENSE` (GNU GPL v2.0):**
-  Add full GPL-2.0 license text and clear lineage/attribution note (clean-room Python + NumPy reimplementation inspired by and validated against `aplette` / openAPL, also GPL-2.0).
+  Add full GPL-2.0 license text and clear lineage/attribution note (clean-room Python + NumPy reimplementation inspired by and validated against `aplette` / openAPL).
 - [ ] **`README.md`:**
   - 30-second terminal recording (`asciinema` / GIF) demonstrating APL array manipulation → `)py` → `scipy`/`matplotlib` → back to APL.
   - Side-by-side "NumPy vs. `napl`" cheat sheet highlighting `Session(io=0)` axis parity.

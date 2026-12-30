@@ -148,13 +148,13 @@ class TestModifiedAssignment:
         assert s.get("a") == 42.0
 
 
-class TestSyntaxModes:
-    def test_classic_and_modern_syntax_modes_and_isolation(self) -> None:
-        """Default is `modern` (`<-`, `{ ... }`); `classic` uses `{` and `{@{ ... }@}`."""
-        out_mod = io.StringIO()
-        s = Session(io=0, stdout=out_mod)
+class TestAssignModes:
+    def test_one_char_and_two_char_assign_modes_and_isolation(self) -> None:
+        """Default is `two-char` (`<-`, `{ ... }`); `one-char` uses `{` and `{@{ ... }@}`."""
+        out_two = io.StringIO()
+        s = Session(io=0, stdout=out_two)
 
-        # Less-than with space before unary minus and `<@=` remain intact in modern mode
+        # Less-than with space before unary minus and `<@=` remain intact in two-char mode
         assert s("`10 < - 5") == 1.0
         assert s("5 <@= 5") == 1.0
         assert s("B@J 'y <- { W + 1 } 41 <@> y'") == 42.0
@@ -163,54 +163,54 @@ class TestSyntaxModes:
         with pytest.raises(AplSyntaxError, match=r"unclosed '\{'"):
             s("x { 1")
 
-        # )help font reflects modern syntax by default
+        # )help font reflects two-char assign by default
         s.execute_line(")help font")
-        font_mod = out_mod.getvalue()
-        assert "<- : assign" in font_mod
-        assert "{ ... } : dfn" in font_mod
+        font_two = out_two.getvalue()
+        assert "<- : assign" in font_two
+        assert "{ ... } : dfn" in font_two
 
-        # Classic mode: `{` assign, `+{` modified assign, `{@{ ... }@}` dfn (incl. zero-space)
-        out_cls = io.StringIO()
-        sc = Session(io=0, syntax="classic", stdout=out_cls)
+        # One-char mode: `{` assign, `+{` modified assign, `{@{ ... }@}` dfn (incl. zero-space)
+        out_one = io.StringIO()
+        sc = Session(io=0, assign="one-char", stdout=out_one)
         sc("a { 10")
         assert sc("a +{ 5") == 15.0
         sc("inc{{@{W+1}@}")
         assert sc("inc 41") == 42.0
         assert sc("{@{{@{W+1}@} W}@} 9") == 10.0
-        assert sc("`10 <- 5") == 1.0  # in classic mode, `<-` is `<` then unary `-`
+        assert sc("`10 <- 5") == 1.0  # in one-char mode, `<-` is `<` then unary `-`
         sc.execute_line(")help font")
-        font_cls = out_cls.getvalue()
-        assert "{ : assign" in font_cls
-        assert "{@{ ... }@} : dfn" in font_cls
+        font_one = out_one.getvalue()
+        assert "{ : assign" in font_one
+        assert "{@{ ... }@} : dfn" in font_one
 
         with pytest.raises(ValueError):
-            Session(syntax="bogus")
+            Session(assign="bogus")
 
-    def test_cli_syntax_flag_and_env_var(
+    def test_cli_assign_flag_and_env_var(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         from napl.cli import main
 
-        # Default (NAPL_SYNTAX unset): modern (`<-` and `{ ... }`)
-        monkeypatch.delenv("NAPL_SYNTAX", raising=False)
+        # Default (NAPL_ASSIGN unset): two-char (`<-` and `{ ... }`)
+        monkeypatch.delenv("NAPL_ASSIGN", raising=False)
         assert main(["-e", "f <- { W + 1 }", "-e", "f 9"]) == 0
         assert capsys.readouterr().out.strip() == "10"
 
-        # NAPL_SYNTAX=classic enables `{` and `{@{ ... }@}`
-        monkeypatch.setenv("NAPL_SYNTAX", "classic")
+        # NAPL_ASSIGN=one-char enables `{` and `{@{ ... }@}`
+        monkeypatch.setenv("NAPL_ASSIGN", "one-char")
         assert main(["-e", "f { {@{ W X W }@}", "-e", "f 6"]) == 0
         assert capsys.readouterr().out.strip() == "36"
 
-        # Explicit --syntax modern overrides NAPL_SYNTAX=classic
-        assert main(["--syntax", "modern", "-e", "f <- { W X W }", "-e", "f 7"]) == 0
+        # Explicit --assign two-char overrides NAPL_ASSIGN=one-char
+        assert main(["--assign", "two-char", "-e", "f <- { W X W }", "-e", "f 7"]) == 0
         assert capsys.readouterr().out.strip() == "49"
 
-        # Explicit --syntax classic works when NAPL_SYNTAX is unset
-        monkeypatch.delenv("NAPL_SYNTAX", raising=False)
-        assert main(["--syntax", "classic", "-e", "f { {@{ W + 1 }@}", "-e", "f 9"]) == 0
+        # Explicit --assign one-char works when NAPL_ASSIGN is unset
+        monkeypatch.delenv("NAPL_ASSIGN", raising=False)
+        assert main(["--assign", "one-char", "-e", "f { {@{ W + 1 }@}", "-e", "f 9"]) == 0
         assert capsys.readouterr().out.strip() == "10"
 
-        # Invalid NAPL_SYNTAX exits with code 2 and clear message
-        monkeypatch.setenv("NAPL_SYNTAX", "invalid_mode")
+        # Invalid NAPL_ASSIGN exits with code 2 and clear message
+        monkeypatch.setenv("NAPL_ASSIGN", "invalid_mode")
         assert main(["-e", "1 + 1"]) == 2
-        assert "NAPL_SYNTAX" in capsys.readouterr().err
+        assert "NAPL_ASSIGN" in capsys.readouterr().err

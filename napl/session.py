@@ -59,12 +59,12 @@ class Session:
         stdin: Optional[TextIO] = None,
         stdout: Optional[TextIO] = None,
         stderr: Optional[TextIO] = None,
-        syntax: str = "modern",
+        assign: str = "two-char",
         plain: bool = False,
     ) -> None:
-        if syntax not in ("classic", "modern"):
+        if assign not in ("one-char", "two-char"):
             raise ValueError(
-                f"invalid syntax {syntax!r}; expected 'classic' or 'modern'"
+                f"invalid assign {assign!r}; expected 'one-char' or 'two-char'"
             )
         self.env = Env(
             io=io,
@@ -75,7 +75,7 @@ class Session:
             stdin=stdin,
             stdout=stdout,
             stderr=stderr,
-            arrow_assign=(syntax == "modern"),
+            arrow_assign=(assign == "two-char"),
             plain_output=plain,
         )
         register_builtin_quad_funcs(self.env)

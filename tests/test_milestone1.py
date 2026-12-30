@@ -268,7 +268,7 @@ class TestEnvAndFrames:
 
 class TestEvaluator:
     def test_right_to_left_precedence_and_assignment_chaining(self) -> None:
-        s = Session(io=1, syntax="classic")
+        s = Session(io=1, assign="one-char")
         # APL right-to-left: 2 X 3 + 4 == 2 * (3 + 4) == 14
         assert s("2 X 3 + 4") == 14.0
         assert s("(2 X 3) + 4") == 10.0
@@ -309,7 +309,7 @@ class TestEvaluator:
         assert s("100 f make_df 58") == 42.0
 
     def test_scalar_ops_extension_mixed_eq_and_edge_cases(self) -> None:
-        s = Session(io=1, syntax="classic")
+        s = Session(io=1, assign="one-char")
         # 0 ÷ 0 == 1, 0 * 0 == 1
         assert s("0 % 0") == 1.0
         assert s("0 * 0") == 1.0
@@ -337,7 +337,7 @@ class TestEvaluator:
             s("1 2 + 1 2 3")
 
     def test_mixed_rho_iota_catenate_and_reduce(self) -> None:
-        s = Session(io=1, syntax="classic")
+        s = Session(io=1, assign="one-char")
         np.testing.assert_array_equal(s("I 5"), [1.0, 2.0, 3.0, 4.0, 5.0])
         np.testing.assert_array_equal(s("+/ I 10"), 55.0)
         assert s("+/ I 0") == 0.0
@@ -356,14 +356,14 @@ class TestEvaluator:
 
     def test_quad_vars_and_output(self) -> None:
         out = io.StringIO()
-        s = Session(io=1, syntax="classic", stdout=out)
+        s = Session(io=1, assign="one-char", stdout=out)
         s.execute_line("c { 2 + L { 4 X 5")
         assert out.getvalue() == "20\n"
         assert s.get("c") == 22.0
 
         # Semicolon heterogeneous output
         out2 = io.StringIO()
-        s2 = Session(io=1, syntax="classic", stdout=out2)
+        s2 = Session(io=1, assign="one-char", stdout=out2)
         s2.execute_line("'sum=' ; +/ I 4")
         assert out2.getvalue() == "sum=10\n"
 
@@ -395,7 +395,7 @@ class TestEvaluator:
 
     def test_basic_printer_and_syscmds(self) -> None:
         out = io.StringIO()
-        s = Session(io=1, syntax="classic", stdout=out)
+        s = Session(io=1, assign="one-char", stdout=out)
         s.execute_line("a { 1 `2 3")
         s.execute_line(")vars")
         assert out.getvalue().strip() == "a"

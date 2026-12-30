@@ -29,7 +29,7 @@ def _define(sess: Session, src: str) -> None:
 class TestTradFuncBasics:
     def test_niladic_monadic_dyadic_and_void_functions(self) -> None:
         out = io.StringIO()
-        s = Session(io=1, syntax="classic", stdout=out)
+        s = Session(io=1, assign="one-char", stdout=out)
 
         _define(
             s,
@@ -61,7 +61,7 @@ G
             s("1 + ping")
 
     def test_dynamic_scoping_and_shadowing(self) -> None:
-        s = Session(io=1, syntax="classic")
+        s = Session(io=1, assign="one-char")
         s.let(x=1.0, y=2.0, loc=3.0)
 
         _define(
@@ -85,7 +85,7 @@ G
         assert s.get("loc") == 3.0
 
     def test_labels_branches_and_recursion(self) -> None:
-        s = Session(io=1, syntax="classic")
+        s = Session(io=1, assign="one-char")
         s.let(big=47.0, n=19.0)
 
         _define(
@@ -107,7 +107,7 @@ G
 
     def test_deep_recursion_exceeding_python_recursion_limit(self) -> None:
         """Explicit Frame trampoline must handle APL recursion deeper than sys.getrecursionlimit()."""
-        s = Session(io=1, syntax="classic")
+        s = Session(io=1, assign="one-char")
         _define(
             s,
             """
@@ -129,7 +129,7 @@ G
 class TestQuadFxAndCr:
     def test_mid_line_qfx_valence_transitions_nf_mf_df(self) -> None:
         """DESIGN.md core invariant: Lfx redefines `f` NF -> MF -> DF on the SAME line!"""
-        s = Session(io=1, syntax="classic")
+        s = Session(io=1, assign="one-char")
 
         # Define helper functions that call Lfx to redefine `f` as side effect and return rhs
         _define(
@@ -167,7 +167,7 @@ G
         assert s("(f) + to_nf 35") == 42.0
 
     def test_qcr_round_trip(self) -> None:
-        s = Session(io=1, syntax="classic")
+        s = Session(io=1, assign="one-char")
         _define(
             s,
             """
@@ -193,7 +193,7 @@ G
 class TestStateIndicatorAndInterop:
     def test_suspended_si_inspect_resume_and_drop(self) -> None:
         out = io.StringIO()
-        s = Session(io=1, syntax="classic", stdout=out)
+        s = Session(io=1, assign="one-char", stdout=out)
         s.let(g=100.0)
 
         _define(
@@ -247,7 +247,7 @@ G
         assert len(s.env.frames) == 0
 
     def test_python_session_call_tradfunc_and_error_unwind_isolation(self) -> None:
-        s = Session(io=1, syntax="classic")
+        s = Session(io=1, assign="one-char")
         s.let(x=99.0)
 
         _define(

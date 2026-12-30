@@ -40,18 +40,35 @@ pip install -e ".[dev]"
 ### Interactive REPL (`napl`)
 
 ```bash
-napl                  # 1-origin mode (⎕io / Lio = 1)
-napl --io 0           # 0-origin mode aligned with NumPy indexing (⎕io / Lio = 0)
+napl                  # 1-origin mode (default APL)
+napl --io 0           # 0-origin mode aligned with NumPy indexing
 ```
 
 Inside the REPL, type `)help` for help topics, `)py` to enter Python, and `)off` to exit:
 
 ```text
+      3 2 2 ⍴ ⍳ 12        ⍝ 3-dimensional array
+ 0  1
+ 2  3
+
+ 4  5
+ 6  7
+
+ 8  9
+10 11
+
+      i   ← ¯1 * .5       ⍝ fft matrix; convenience names
+      pi  ← ○ 1
+      n   ← 4
+      fft ← * ((⍳ n) ∘.× ⍳ n) × 2 × pi × i ÷ n
+
+      3 0 ⍕ 9 ○ fft       ⍝ real part of fft matrix ("%3.0f" format)
+  0 `1  0  1
+ `1  1 `1  1
+  0 `1  0  1
+  1  1  1  1
+
       m ← 3 3 ⍴ 2 1 0 1 3 1 0 1 2
-      m
-2 1 0
-1 3 1
-0 1 2
       +/ ⍤ 1 m            ⍝ row sums via rank operator
 3 5 3
       mean ← +/ ÷ ≢       ⍝ tacit fork train
@@ -174,4 +191,4 @@ The test suite includes 100 unit tests covering the core VM, complex auto-promot
 
 `napl` is free software licensed under the **GNU General Public License v2.0** (see [LICENSE](https://github.com/gregfjohnson/napl/blob/main/LICENSE)).
 
-`napl` is a clean-room Python + NumPy reimplementation inspired by and validated against [aplette](https://github.com/gregfjohnson/aplette) (also GPL-2.0).
+`napl` is a clean-room Python + NumPy reimplementation inspired by and validated against [aplette](https://github.com/gregfjohnson/aplette).
