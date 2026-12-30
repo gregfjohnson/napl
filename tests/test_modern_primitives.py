@@ -1,11 +1,12 @@
 # Copyright (C) 2026 Greg Johnson
 # SPDX-License-Identifier: GPL-2.0-only
 
-"""Phase 3 tests: Unicode APL lexer, modern flat-array primitives, numeric GCD/LCM, modern workspace."""
+"""Phase 3 tests: Unicode APL lexer, modern flat-array primitives, numeric GCD/LCM, and )copy."""
 
 from __future__ import annotations
 
 import io
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -163,36 +164,31 @@ class TestModernFlatArrayPrimitives:
         np.testing.assert_allclose(s("2 V 1J1"), 1 + 1j)
 
 
-class TestModernWrapperWorkspace:
-    def test_bundled_modern_workspace_load_and_copy(self) -> None:
-        # )copy modern preserves existing vars and Lio=0!
+class TestWorkspaceCopy:
+    def test_workspace_copy_preserves_existing_vars_and_io(self, tmp_path: Path) -> None:
+        # Save a workspace with a var and a modern-primitive tradfn
+        ws_path = tmp_path / "helpers"
+        src = Session(io=1, stdout=io.StringIO())
+        src.let(bonus=10.0)
+        src.run_stream(
+            io.StringIO("∇ z ← tally x\nz ← ≢ x\n∇\n"),
+            print_results=False,
+            stop_on_error=True,
+        )
+        src.execute_line(f")save {ws_path}")
+
+        # )copy preserves existing vars and Lio=0!
         out = io.StringIO()
         s = Session(io=0, stdout=out)
         s.let(keep=99.0)
-        s.execute_line(")copy modern")
+        s.execute_line(f")copy {ws_path}")
         assert s.Qio == 0
         assert s.get("keep") == 99.0
-
-        # Exercise every readable wrapper using pure touchtype ASCII!
+        assert s.get("bonus") == 10.0
         assert s("tally 3 4 R I 12") == 3.0
-        assert s("depth 42") == 0.0
-        assert s("depth I 5") == 1.0
-        assert s("(2 2 R I 4) match 2 2 R I 4") == 1.0
-        assert s("(2 2 R I 4) notmatch I 4") == 1.0
-        np.testing.assert_array_equal(s("where 0 1 0 1 1"), [1, 3, 4])
-        np.testing.assert_array_equal(s("0 10 20 interval `5 0 5 15 25"), [-1, 0, 0, 1, 2])
-        np.testing.assert_array_equal(s("table 1 2 3"), [[1], [2], [3]])
-        np.testing.assert_array_equal(s("(2 2 R I 4) stack 10 20"), [[0, 1], [2, 3], [10, 20]])
-        np.testing.assert_array_equal(s("unique 3 1 4 1 5 3"), [3, 1, 4, 5])
-        np.testing.assert_array_equal(s("1 2 union 2 3"), [1, 2, 3])
-        np.testing.assert_array_equal(s("1 2 3 intersect 2 3 4"), [2, 3])
-        np.testing.assert_array_equal(s("1 2 3 4 without 2 4"), [1, 3])
-        np.testing.assert_array_equal(s("'ab' find 'cabab'"), [0, 1, 0, 1, 0])
-        assert s("same 42") == 42.0
-        assert s("10 right 20") == 20.0
-        assert s("10 left 20") == 10.0
 
-        # )load modern also works cleanly from a fresh Session
-        s2 = Session(io=1, stdout=io.StringIO())
-        s2.execute_line(")load modern")
+        # )load into a fresh Session also works cleanly
+        s2 = Session(io=0, stdout=io.StringIO())
+        s2.execute_line(f")load {ws_path}")
+        assert s2.Qio == 1
         assert s2("tally 2 3 R I 6") == 2.0

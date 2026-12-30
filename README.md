@@ -9,13 +9,22 @@
 ## Highlights
 
 - **Bidirectional Python ↔ APL interop:** Drop into Python at any time with `)py` (even inside a suspended APL call stack), read APL variables directly by name, write results back via `v.name = ...`, and return to APL with `exit()` or Ctrl-D.
+
+
+
+
+
+
 - **Dual-mode input:** Accepts both **pure ASCII mapping** (zero special keyboard required—`2 3 R I 6`, `+/`, `{ W X W }`) and standard **Unicode APL** (`2 3 ⍴ ⍳6`, `+/`, `×⍨`, `⍤`, `⍣`, `∘`, `≢`), freely mixed in the same session.
+
 - **Flat-array NumPy core:** Numeric arrays auto-promote seamlessly between `float64` and `complex128` (demoting back to `float64` when imaginary parts vanish); character arrays use `dtype='U1'`. Every internal `AplValue` is read-only (value semantics with copy-on-write indexed assignment).
+
 - **Modern higher-order APL:**
   - Lexical **dfns** (`{ ... }` with `A`/`⍺`, `W`/`⍵`, `G`/`∇`, guards `cond : expr`, closures, and tail-call optimization) and diamond `<@>` / `⋄` statement chains.
   - **First-class operators:** Commute/selfie (`~@:` / `⍨`), Bind & Beside (`J` / `∘`), Rank (`J@:` / `⍤`), Power (`*@:` / `⍣`), general `f/` & `f\`, and N-wise windowed reduction (`2 +/ v`, `` `2 -/ v ``).
   - **Tacit trains:** 2-train atops (`- +/`), 3-train forks (`mean <- +/ % ≢`, constant left tines `1 + ⊢`), and right-grouped N-trains.
   - **Modern flat-array primitives:** `≢`, `≡`, `⍸`, `⍪`, `∪`, `∩`, dyadic `~`, `⍷`, `⊢`, `⊣`, numeric GCD (`∨`) / LCM (`∧`), and modified assignment (`+<-`, `,<-`, `v[i] +<- ...`).
+
 - **Classic APL compatibility:** Explicit `Frame` + `ExprMachine` trampoline (no Python recursion limit on tradfns), live right-to-left evaluation supporting mid-line `⎕fx` valence changes, suspended state indicator (`)si`, `)sic`, `->line`), and safe JSON + `.npz` workspaces (`)save`, `)load`, `)copy`, no `pickle`).
 
 ## Installation
@@ -63,10 +72,10 @@ Inside the REPL, type `)help` for help topics, `)py` to enter Python, and `)off`
       fft ← * ((⍳ n) ∘.× ⍳ n) × 2 × pi × i ÷ n
 
       3 0 ⍕ 9 ○ fft       ⍝ real part of fft matrix ("%3.0f" format)
-  0 `1  0  1
- `1  1 `1  1
-  0 `1  0  1
-  1  1  1  1
+1  1  1  1
+1  0 `1  0
+1 `1  1 `1
+1  0 `1  0
 
       m ← 3 3 ⍴ 2 1 0 1 3 1 0 1 2
       +/ ⍤ 1 m            ⍝ row sums via rank operator

@@ -65,4 +65,4 @@ jobs:
           /tmp/smoke/bin/python -m pip install dist/numpy_apl-*.whl
           /tmp/smoke/bin/napl --version
           /tmp/smoke/bin/napl -e "2 3 R I 6"
-          /tmp/smoke/bin/napl -e ")copy modern" -e "tally 2 3 R I 6"
+          /tmp/smoke/bin/napl -e "≢ 2 3 ⍴ ⍳ 6"

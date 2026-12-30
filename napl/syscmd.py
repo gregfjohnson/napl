@@ -374,9 +374,6 @@ def _resolve_save_path(path: str | os.PathLike[str]) -> Path:
     return p
 
 
-_BUNDLED_WS_DIR = Path(__file__).resolve().parent / "workspaces"
-
-
 def _resolve_load_path(path: str | os.PathLike[str]) -> Path:
     p = Path(path)
     if p.exists():
@@ -385,10 +382,6 @@ def _resolve_load_path(path: str | os.PathLike[str]) -> Path:
         alt = p.with_suffix(WORKSPACE_EXT)
         if alt.exists():
             return alt
-        # Fallback: check bundled standard workspaces (e.g. `)load modern`)
-        bundled = _BUNDLED_WS_DIR / alt.name
-        if bundled.exists():
-            return bundled
     return p
 
 
@@ -729,8 +722,8 @@ def run_py_console(session: Session) -> None:
 
     if is_tty:
         banner_lines = [
-            "napl Python console — bare reads see APL symbols; write back via v.name = ... or v.push('name')",
-            "Locals: apl (Session), v (SymbolProxy), np (NumPy). Ctrl-D or exit() to return to APL.",
+            "napl Python console — APL symbols are read-only; write back via v.name = ...",
+            "Locals: apl (Session), v (SymbolProxy).  exit() to return to APL.",
         ]
         startup_path = _get_pythonstartup_path()
         if startup_path is not None and not session._py_startup_loaded:
