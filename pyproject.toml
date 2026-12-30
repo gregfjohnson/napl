@@ -4,7 +4,7 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "numpy-apl"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Interactive flat-array APL interpreter on Python and NumPy"
 readme = "README.md"
 license = {text = "GPL-2.0-only"}
