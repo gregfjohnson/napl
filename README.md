@@ -10,11 +10,6 @@
 
 - **Bidirectional Python ↔ APL interop:** Drop into Python at any time with `)py` (even inside a suspended APL call stack), read APL variables directly by name, write results back via `v.name = ...`, and return to APL with `exit()` or Ctrl-D.
 
-
-
-
-
-
 - **Dual-mode input:** Accepts both **pure ASCII mapping** (zero special keyboard required—`2 3 R I 6`, `+/`, `{ W X W }`) and standard **Unicode APL** (`2 3 ⍴ ⍳6`, `+/`, `×⍨`, `⍤`, `⍣`, `∘`, `≢`), freely mixed in the same session.
 
 - **Flat-array NumPy core:** Numeric arrays auto-promote seamlessly between `float64` and `complex128` (demoting back to `float64` when imaginary parts vanish); character arrays use `dtype='U1'`. Every internal `AplValue` is read-only (value semantics with copy-on-write indexed assignment).
@@ -37,20 +32,13 @@ pip install numpy-apl
 
 This installs the `napl` CLI command and the `napl` Python package (`from napl import Session`).
 
-From source (or local development with `pytest`):
-
-```bash
-pip install .
-pip install -e ".[dev]"
-```
-
 ## Quick Start
 
 ### Interactive REPL (`napl`)
 
 ```bash
 napl                  # 1-origin mode (default APL)
-napl --io 0           # 0-origin mode aligned with NumPy indexing
+napl --io 0           # 0-origin mode aligned with NumPy indexing; used in REPL below.
 ```
 
 Inside the REPL, type `)help` for help topics, `)py` to enter Python, and `)off` to exit:
@@ -72,10 +60,10 @@ Inside the REPL, type `)help` for help topics, `)py` to enter Python, and `)off`
       fft ← * ((⍳ n) ∘.× ⍳ n) × 2 × pi × i ÷ n
 
       3 0 ⍕ 9 ○ fft       ⍝ real part of fft matrix ("%3.0f" format)
-1  1  1  1
-1  0 `1  0
-1 `1  1 `1
-1  0 `1  0
+  1  1  1  1
+  1  0 `1  0
+  1 `1  1 `1
+  1  0 `1  0
 
       m ← 3 3 ⍴ 2 1 0 1 3 1 0 1 2
       +/ ⍤ 1 m            ⍝ row sums via rank operator
@@ -87,8 +75,8 @@ Inside the REPL, type `)help` for help topics, `)py` to enter Python, and `)off`
       fac 6
 720
       )py
-napl Python console — bare reads see APL symbols; write back via v.name = ... or v.push('name')
-Locals: apl (Session), v (SymbolProxy), np (NumPy). Ctrl-D or exit() to return to APL.
+napl Python console — APL symbols are read-only; write back via v.name = ...
+Locals: apl (Session), v (SymbolProxy).  exit() to return to APL.
 >>> v.eig = np.linalg.eigvals(m)
 >>> exit()
 Returning to APL.
@@ -113,16 +101,15 @@ Every `Session` is completely isolated (zero module-level mutable state):
 ```python
 import numpy as np
 from napl import Session
-
 apl = Session(io=0)
-apl.let(m=np.arange(1, 7).reshape(2, 3))
 
-row_sums = apl("+/ J@: 1 m")          # array([6., 15.])
-diffs    = apl("`2 -/ 1 3 6 10")      # array([2., 3., 4.])
-root2    = apl("{ 0.5 X W + 2 % W } *@: = 1")  # 1.414213562373095
+apl.v.m       = np.arange(1, 7).reshape(2, 3)
 
-apl.eval("hyp <- { (+/ W * 2) * 0.5 }")
-print(apl.v.hyp([3, 4]))              # 5.0
+row_sums      = apl("+/ m")               # array([6., 15.])
+pairwise_sums = apl("2 +/ 1 3 6 10")      # array([4., 9., 16.])
+
+apl("hyp <- { (+/ W * 2) * 0.5 }")
+print(apl.v.hyp([3, 4]))                  # 5.0
 ```
 
 ## ASCII mapping & Unicode Quick Reference
@@ -145,9 +132,9 @@ print(apl.v.hyp([3, 4]))              # 5.0
 | `L` / `Lio` | `⎕` / `⎕io` | quad / index origin (see `)help quad`) |
 | `J@C` | `⍝` | comment to end of line |
 
-Run `)help font` in the REPL for the complete table (or `)help` for all help topics).
+Run "`)help font`" in the REPL for the complete table (or "`)help`" for all help topics).
 
-## Complete ASCII Font Table (`)help font`)
+## Complete ASCII Font Table ("`)help font`")
 
 ```text
     1 2.3 4e5 : numbers              || <@= or $ : less than or equal
@@ -200,4 +187,4 @@ The test suite includes 100 unit tests covering the core VM, complex auto-promot
 
 `napl` is free software licensed under the **GNU General Public License v2.0** (see [LICENSE](https://github.com/gregfjohnson/napl/blob/main/LICENSE)).
 
-`napl` is a clean-room Python + NumPy reimplementation inspired by and validated against [aplette](https://github.com/gregfjohnson/aplette).
+`napl` is a clean-room Python + NumPy reimplementation inspired by and validated against [aplette](https://github.com/gregfjohnson/aplette).  aplette is a (distant) descendant of Bell Labs APL\11 written by Ken Thompson.
