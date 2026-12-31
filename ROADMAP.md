@@ -83,7 +83,7 @@ With Milestones 1–4 from [DESIGN.md](https://github.com/gregfjohnson/napl/blob
 - [ ] **`README.md`:**
   - 30-second terminal recording (`asciinema` / GIF) demonstrating APL array manipulation → `)py` → `scipy`/`matplotlib` → back to APL.
   - Side-by-side "NumPy vs. `napl`" cheat sheet highlighting `Session(io=0)` axis parity.
-  - Install instructions (`pip install napl`) and touchtype + Unicode reference table.
+  - Install instructions (`pip install numpy-apl`) and touchtype + Unicode reference table.
 - [ ] **Packaging & distribution:**
   Complete `pyproject.toml` metadata (license, author, repository URLs, classifiers, optional `[jupyter]` / `[dev]` extras) and verify wheel/sdist builds for PyPI.
 

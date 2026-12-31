@@ -44,7 +44,7 @@ napl/
 │   │   ├── struct.py     # catenate/laminate, take, drop, reverse/rotate, transpose
 │   │   └── format.py     # monadic/dyadic format, printing, Qpp/Qpw wrapping
 │   ├── userfunc.py       # del defs, prolog/epilog, labels, -> branches, si/sic, Qfx/Qcr
-│   ├── syscmd.py         # )vars )fns )clear )erase )digits )width )font )save )load )py )off
+│   ├── syscmd.py         # )vars )fns )clear )erase )digits )width )help )save )load )py )off
 │   ├── session.py        # zero-global Session(io=1|0), Python API, REPL,CLI entry
 │   └── cli.py            # aplette-compatible command-line runner (io=1)
 └── tests/
@@ -206,7 +206,7 @@ Additional focused `pytest` unit tests cover invariants `qa/` doesn't test direc
    `del` definitions, prolog/epilog shadowing, labels, `->` branches, `si`/`sic`, `Qfx`/`Qcr`.
    Validate against all `qa/userfunc_*.inp` and `qa/quad_fx.inp`, plus mid-line `Qfx` tests.
 4. **Milestone 4 — Quad Vars, System Commands & Interop:**
-   `Qio`, `Qct`, `Qpp`, `Qpw`, `Qav`, `Qts`, `Qargv`, `Qlx`, `)vars`, `)fns`, `)clear`, `)erase`, `)digits`, `)width`, `)font`, `)save`/`)load` (JSON + `.npz`), `)py` console, `apl.register` / `apl.call` / `apl.repl`.
+   `Qio`, `Qct`, `Qpp`, `Qpw`, `Qav`, `Qts`, `Qargv`, `Qlx`, `)vars`, `)fns`, `)clear`, `)erase`, `)digits`, `)width`, `)help`, `)save`/`)load` (JSON + `.npz`), `)py` console, `apl.register` / `apl.call` / `apl.repl`.
    Validate against `qa/quad_vars.sh` and Python interop tests.
 5. **Milestone 5 (Future / Optional):**
    Unicode APL input normalizer, POSIX quad functions (`Qfork`, `Qpipe`, `Qexec`, ...), lexical dfns (`{...}`), `)break` / `)step` debugger. See [`ROADMAP.md`](https://github.com/gregfjohnson/napl/blob/main/ROADMAP.md) for the full post-v1 public-release and SCALE talk game plan.
